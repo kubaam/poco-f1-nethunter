@@ -1,6 +1,10 @@
-# Large binaries / downloads — never commit
+# Large binaries / downloads / extracted proprietary blobs — never commit
 dl/
+mg/
+platform-tools/
+usb_driver/
 gpt/*.bin
+*.bak
 stock_gpt.json
 *.img
 *.zip
@@ -11,7 +15,7 @@ stock_gpt.json
 *.webp
 *.png
 
-# Build artifacts
+# Build artifacts & caches
 app/app/build/
 app/build/
 app/.gradle/
@@ -19,7 +23,14 @@ app/local.properties
 app/gradle/wrapper/gradle-wrapper.jar
 kernel/out/
 **/__pycache__/
+.pytest_cache/
+.coverage
+artifacts/
+app/app/src/androidTest/artifacts/
+test-results/
 
-# WSL/scratch
+# Local tooling / scratch
+.serena/
+.code-review-graph/
 *.log
 nhc-*.png

@@ -1,20 +1,29 @@
 #!/system/bin/sh
-# Disable FBE in the vendor fstab by overwriting the 18-byte flag "fileencryption=ice"
-# in place with an unknown flag of the same length (libfstab ignores unknown flags).
-# Offsets come from: grep -obaF fileencryption=ice /dev/block/dm-1 and dmctl table vendor.
+# Disable FBE in vendor fstab in place (18-byte replacement).
+# Supports --dry-run to inspect current bytes without modifying /dev/block/sde48.
+# Rollback: dd if=/data/local/tmp/fstab-region.bak of=/dev/block/sde48 bs=1 seek=$((OFF - 4096)) count=8192
 set -e
-PHYS=/dev/block/sde48           # 259:38, backing device of dm-1 (vendor)
+PHYS=/dev/block/sde48
 OFF=$((2162464 * 512 + 28767813))
 OLD="fileencryption=ice"
-NEW="nofbe_____________"        # 18 bytes
+NEW="nofbe_____________"
+DRY_RUN=0
+[ "${1:-}" = "--dry-run" ] && DRY_RUN=1
+
 [ "$(readlink -f /sys/dev/block/259:38)" != "" ] || { echo "no 259:38"; exit 1; }
-cur=$(dd if=$PHYS bs=1 skip=$OFF count=18 2>/dev/null)
+cur="$(dd if="$PHYS" bs=1 skip="$OFF" count=18 2>/dev/null)"
 if [ "$cur" = "$NEW" ]; then echo "already patched"; exit 0; fi
 [ "$cur" = "$OLD" ] || { echo "unexpected bytes: '$cur'"; exit 1; }
-dd if=$PHYS bs=1 skip=$((OFF - 4096)) count=8192 of=/data/local/tmp/fstab-region.bak 2>/dev/null
-blockdev --setrw $PHYS
-printf '%s' "$NEW" | dd of=$PHYS bs=1 seek=$OFF count=18 2>/dev/null
+
+if [ "$DRY_RUN" -eq 1 ]; then
+  echo "DRY-RUN: matched '$OLD' at $PHYS+$OFF; would back up 8192B and write '$NEW'"
+  exit 0
+fi
+
+dd if="$PHYS" bs=1 skip="$((OFF - 4096))" count=8192 of=/data/local/tmp/fstab-region.bak 2>/dev/null
+blockdev --setrw "$PHYS"
+printf '%s' "$NEW" | dd of="$PHYS" bs=1 seek="$OFF" count=18 2>/dev/null
 sync
-now=$(dd if=$PHYS bs=1 skip=$OFF count=18 2>/dev/null)
+now="$(dd if="$PHYS" bs=1 skip="$OFF" count=18 2>/dev/null)"
 [ "$now" = "$NEW" ] || { echo "write verify failed: '$now'"; exit 1; }
-echo "patched at $PHYS+$OFF"
+echo "patched at $PHYS+$OFF (backup: /data/local/tmp/fstab-region.bak)"

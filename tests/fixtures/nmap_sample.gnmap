@@ -1,0 +1,2 @@
+# Nmap 7.95 scan initiated as: nmap -sT -sV 127.0.0.1
+Host: 127.0.0.1 (localhost)	Ports: 22/open/tcp//ssh//OpenSSH 9.6/, 80/open/tcp//http//Apache httpd 2.4.58/

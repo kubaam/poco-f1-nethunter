@@ -1,0 +1,85 @@
+name: CI
+
+on:
+  push:
+    branches: [master, main]
+  pull_request:
+    branches: [master, main]
+
+jobs:
+  python-and-shell-qa:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install test runner
+        run: python -m pip install --upgrade pip pytest
+      - name: Run Python & GPT & Panel unit tests
+        run: pytest -v tests/
+      - name: Check bash syntax on all shell scripts
+        run: |
+          while IFS= read -r f; do
+            bash -n "$f"
+          done < <(find app postinstall scripts kernel -maxdepth 2 -name '*.sh' | sort)
+          bash -n stage2.sh
+          bash -n stage2b.sh
+      - name: Lint shell scripts with shellcheck
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq shellcheck
+          find app postinstall scripts kernel -maxdepth 2 -name '*.sh' -print0 | xargs -0 shellcheck -S warning
+          shellcheck -S warning stage2.sh stage2b.sh
+
+  pipeline-sarif-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Run 5-stage pipeline on sample fixtures
+        run: |
+          python nh-panel/pipeline.py \
+            --nmap-xml tests/fixtures/nmap_sample.xml \
+            --nmap-gnmap tests/fixtures/nmap_sample.gnmap \
+            --zap-json tests/fixtures/zap_sample.json \
+            --sarif-json tests/fixtures/sarif_sample.json \
+            --format sarif \
+            --out artifacts/smoke.sarif.json
+          python -c "import json; d=json.load(open('artifacts/smoke.sarif.json')); assert d['version']=='2.1.0'; print('SARIF results:', len(d['runs'][0]['results']))"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pipeline-sarif-smoke
+          path: artifacts/smoke.sarif.json
+
+  android-build-and-unit-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: android-actions/setup-android@v3
+      - name: Install Android SDK 34 & Gradle 8.7
+        run: |
+          sdkmanager "platform-tools" "platforms;android-34" "build-tools;34.0.0"
+          curl -fsSL https://services.gradle.org/distributions/gradle-8.7-bin.zip -o /tmp/g.zip
+          unzip -q /tmp/g.zip -d "$HOME"
+          echo "$HOME/gradle-8.7/bin" >> "$GITHUB_PATH"
+      - name: Build & Unit Test APK
+        run: |
+          cd app
+          echo "sdk.dir=$ANDROID_SDK_ROOT" > local.properties
+          gradle testDebugUnitTest assembleDebug assembleDebugAndroidTest --no-daemon
+      - name: Generate mocked-device verification report
+        run: bash scripts/verify-device.sh --mock-if-no-device
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nhcommander-debug-apks
+          path: |
+            app/app/build/outputs/apk/debug/*.apk
+            app/app/build/outputs/apk/androidTest/debug/*.apk
+            app/app/build/test-results/testDebugUnitTest/*.xml
+            artifacts/device-verification/

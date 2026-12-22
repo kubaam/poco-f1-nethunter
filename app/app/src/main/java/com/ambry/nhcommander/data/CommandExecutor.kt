@@ -1,0 +1,286 @@
+package com.ambry.nhcommander.data
+
+import com.ambry.nhcommander.domain.CommandSanitizer
+import com.ambry.nhcommander.model.DeviceReadiness
+import com.ambry.nhcommander.model.Provenance
+import com.topjohnwu.superuser.Shell
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+const val CHROOT_LAUNCHER = "/data/local/tmp/kali-chroot.sh"
+private val ANSI_ESCAPE = Regex("\u001B\\[[0-9;?]*[ -/]*[@-~]")
+private val PGID_MARKER = Regex("__NHPGID__(\\d+)")
+
+interface CommandExecutor {
+    suspend fun probeReadiness(): DeviceReadiness
+    suspend fun probeChrootBinaries(binaries: List<String>): Map<String, Boolean>
+    suspend fun runHost(command: String): Result<List<String>>
+    suspend fun runChroot(innerCommand: String): Result<List<String>>
+    suspend fun streamChroot(
+        innerCommand: String,
+        onLine: (String) -> Unit,
+        onComplete: (Int) -> Unit,
+    )
+    suspend fun stopActive()
+}
+
+/**
+ * Production executor backed by topjohnwu libsu.
+ * Gracefully degrades when root or the Kali chroot are absent without crashing.
+ */
+class LibsuCommandExecutor : CommandExecutor {
+    @Volatile
+    private var activeProcess: Process? = null
+
+    @Volatile
+    private var activePgid: String? = null
+
+    override suspend fun probeReadiness(): DeviceReadiness = withContext(Dispatchers.IO) {
+        val root = runCatching { Shell.getShell().isRoot }.getOrDefault(false)
+        val kernel = hostOut("uname -r").ifBlank { System.getProperty("os.version") ?: "unknown" }
+        val crypto = hostOut("getprop ro.crypto.state").ifBlank { "unknown" }
+        val selinux = hostOut("getenforce").ifBlank { "unknown" }
+        val wlanIp = hostOut("ip -4 addr show wlan0 2>/dev/null | awk '/inet /{print \$2}'").ifBlank { "down" }
+        val adapter = if (root) {
+            runCatching {
+                Shell.cmd("iw dev 2>/dev/null | awk '/Interface/{print \$2}'").exec().out
+                    .map { it.trim() }
+                    .firstOrNull {
+                        it.isNotEmpty() && it != "wlan0" && it != "wlan1" &&
+                            it != "ap0" && !it.startsWith("p2p")
+                    }
+            }.getOrNull()
+        } else null
+
+        val chrootPresent = if (root) {
+            hostOut("[ -x /data/local/nhsystem/kali-arm64/bin/bash ] && echo yes || echo no") == "yes"
+        } else false
+
+        val serviceNames = listOf("apache2", "postgresql", "ssh", "dnsmasq", "bluetooth", "dbus")
+        val services = if (root) {
+            serviceNames.associateWith { svc ->
+                val proc = if (svc == "ssh") "sshd" else svc
+                hostOut("pgrep -x $proc >/dev/null 2>&1 && echo 1 || echo 0") == "1"
+            }
+        } else {
+            serviceNames.associateWith { false }
+        }
+
+        val listeners = if (root) {
+            runCatching {
+                Shell.cmd("ss -tuln 2>/dev/null | tail -n +2").exec().out
+                    .map { it.trim() }
+                    .filter { it.isNotEmpty() }
+                    .take(20)
+            }.getOrDefault(emptyList())
+        } else emptyList()
+
+        val sshPwAuth = if (chrootPresent) {
+            hostOut(
+                "grep -i '^PasswordAuthentication' /data/local/nhsystem/kali-arm64/etc/ssh/sshd_config 2>/dev/null | awk '{print \$2}' | head -n 1"
+            ).ifBlank { "unknown" }
+        } else "unknown"
+
+        DeviceReadiness(
+            kernel = kernel,
+            cryptoState = crypto,
+            selinuxMode = selinux,
+            wlanIp = wlanIp,
+            externalAdapter = adapter,
+            rootAvailable = root,
+            chrootPresent = chrootPresent,
+            gptHealthy = null,
+            sshPasswordAuth = sshPwAuth,
+            services = services,
+            listeningPorts = listeners,
+            provenance = Provenance.HARDWARE,
+        )
+    }
+
+    override suspend fun probeChrootBinaries(binaries: List<String>): Map<String, Boolean> = withContext(Dispatchers.IO) {
+        val root = runCatching { Shell.getShell().isRoot }.getOrDefault(false)
+        if (!root) {
+            return@withContext binaries.associateWith { false }
+        }
+        val probe = binaries.joinToString("; ") { bin ->
+            val safe = CommandSanitizer.sanitizeInterface(bin) ?: return@joinToString ""
+            "command -v $safe >/dev/null 2>&1 && echo '$safe=1' || echo '$safe=0'"
+        }
+        val cmd = "if [ -x $CHROOT_LAUNCHER ]; then sh $CHROOT_LAUNCHER bash -lc ${CommandSanitizer.shq(probe)}; else $probe; fi"
+        val out = runCatching { Shell.cmd(cmd).exec().out }.getOrDefault(emptyList())
+        val map = binaries.associateWith { false }.toMutableMap()
+        for (line in out) {
+            val clean = ANSI_ESCAPE.replace(line, "").trim()
+            val eq = clean.indexOf('=')
+            if (eq > 0) {
+                val k = clean.substring(0, eq)
+                val v = clean.substring(eq + 1) == "1"
+                if (k in map) map[k] = v
+            }
+        }
+        map
+    }
+
+    override suspend fun runHost(command: String): Result<List<String>> = withContext(Dispatchers.IO) {
+        runCatching {
+            val res = Shell.cmd(command).exec()
+            res.out.map { ANSI_ESCAPE.replace(it, "") }
+        }
+    }
+
+    override suspend fun runChroot(innerCommand: String): Result<List<String>> = withContext(Dispatchers.IO) {
+        runCatching {
+            val full = "if [ -x $CHROOT_LAUNCHER ]; then sh $CHROOT_LAUNCHER bash -lc ${CommandSanitizer.shq(innerCommand)}; " +
+                "else echo '[!] Kali chroot launcher missing at $CHROOT_LAUNCHER'; fi"
+            val res = Shell.cmd(full).exec()
+            res.out.map { ANSI_ESCAPE.replace(it, "") }
+        }
+    }
+
+    override suspend fun streamChroot(
+        innerCommand: String,
+        onLine: (String) -> Unit,
+        onComplete: (Int) -> Unit,
+    ) {
+        withContext(Dispatchers.IO) {
+            stopActive()
+            val arg = "if [ -x $CHROOT_LAUNCHER ]; then sh $CHROOT_LAUNCHER bash -lc ${CommandSanitizer.shq(innerCommand)}; " +
+                "else sh -c ${CommandSanitizer.shq(innerCommand)}; fi"
+            val wrapped = "setsid sh -c ${CommandSanitizer.shq(arg)} & echo __NHPGID__\$!; wait\n"
+            val process = runCatching {
+                ProcessBuilder("su").redirectErrorStream(true).start()
+            }.getOrElse { exc ->
+                onLine("[!] Root shell unavailable (${exc.message}); falling back to non-root demo/fixture checks.")
+                onComplete(1)
+                return@withContext
+            }
+            activeProcess = process
+            runCatching {
+                process.outputStream.write(wrapped.toByteArray())
+                process.outputStream.flush()
+                process.outputStream.close()
+            }
+            runCatching {
+                process.inputStream.bufferedReader().forEachLine { raw ->
+                    val clean = ANSI_ESCAPE.replace(raw, "")
+                    val m = PGID_MARKER.find(clean)
+                    if (m != null) {
+                        activePgid = m.groupValues[1]
+                    } else {
+                        onLine(clean)
+                    }
+                }
+            }
+            val code = runCatching { process.waitFor() }.getOrDefault(0)
+            activeProcess = null
+            activePgid = null
+            onComplete(code)
+        }
+    }
+
+    override suspend fun stopActive() {
+        withContext(Dispatchers.IO) {
+            val g = activePgid
+            val p = activeProcess
+            activePgid = null
+            activeProcess = null
+            if (g != null) {
+                runCatching { Shell.cmd("kill -TERM -$g 2>/dev/null; sleep 1; kill -KILL -$g 2>/dev/null").exec() }
+            }
+            runCatching { p?.destroy() }
+        }
+    }
+
+    private fun hostOut(cmd: String): String =
+        runCatching { Shell.cmd(cmd).exec().out.joinToString("\n").trim() }.getOrDefault("")
+}
+
+/**
+ * Deterministic fixture executor for Demo Mode, non-rooted devices, and JVM/instrumentation tests.
+ * Explicitly labels provenance as MOCKED_FIXTURE.
+ */
+class FixtureCommandExecutor(
+    private val readiness: DeviceReadiness = defaultDemoReadiness(),
+    private val availableBinaries: Map<String, Boolean> = mapOf(
+        "nmap" to true,
+        "openssl" to true,
+        "lynis" to false,
+    ),
+) : CommandExecutor {
+
+    override suspend fun probeReadiness(): DeviceReadiness = readiness
+
+    override suspend fun probeChrootBinaries(binaries: List<String>): Map<String, Boolean> =
+        binaries.associateWith { availableBinaries[it] ?: false }
+
+    override suspend fun runHost(command: String): Result<List<String>> = Result.success(
+        listOf(
+            "[MOCKED_FIXTURE] Host command previewed/simulated: $command",
+            "kernel=${readiness.kernel} crypto=${readiness.cryptoState} selinux=${readiness.selinuxMode}",
+        )
+    )
+
+    override suspend fun runChroot(innerCommand: String): Result<List<String>> = Result.success(
+        listOf(
+            "[MOCKED_FIXTURE] Chroot diagnostic simulated: $innerCommand",
+            "BSS 00:11:22:33:44:55(on wlan0)",
+            "\tSSID: LabCorp-WPA3",
+            "\tsignal: -48.00 dBm",
+            "\tDS Parameter set: channel 36",
+            "\tRSN: * Version: 1",
+            "BSS 66:77:88:99:aa:bb(on wlan0)",
+            "\tSSID: LegacyGuest-Open",
+            "\tsignal: -67.00 dBm",
+            "\tDS Parameter set: channel 6",
+        )
+    )
+
+    override suspend fun streamChroot(
+        innerCommand: String,
+        onLine: (String) -> Unit,
+        onComplete: (Int) -> Unit,
+    ) {
+        onLine("[MOCKED_FIXTURE] Streaming defensive diagnostic: $innerCommand")
+        onLine("Host: 127.0.0.1 ()\tPorts: 22/open/tcp//ssh///, 80/open/tcp//http///")
+        onComplete(0)
+    }
+
+    override suspend fun stopActive() = Unit
+
+    companion object {
+        fun defaultDemoReadiness(): DeviceReadiness = DeviceReadiness(
+            kernel = "4.9.337-perf-nethunter",
+            cryptoState = "unsupported",
+            selinuxMode = "Enforcing",
+            wlanIp = "192.168.1.42/24",
+            externalAdapter = null,
+            rootAvailable = false,
+            chrootPresent = true,
+            gptHealthy = true,
+            sshPasswordAuth = "no",
+            services = mapOf(
+                "apache2" to true,
+                "postgresql" to true,
+                "ssh" to true,
+                "dnsmasq" to false,
+                "bluetooth" to true,
+                "dbus" to true,
+            ),
+            listeningPorts = listOf("127.0.0.1:8777", "127.0.0.1:5432"),
+            provenance = Provenance.MOCKED_FIXTURE,
+        )
+
+        const val SAMPLE_COMBINED_REPORT: String = """<?xml version="1.0" encoding="UTF-8"?>
+<nmaprun scanner="nmap">
+  <host>
+    <status state="up" reason="localhost-response"/>
+    <address addr="127.0.0.1" addrtype="ipv4"/>
+    <ports>
+      <port protocol="tcp" portid="22"><state state="open"/><service name="ssh" product="OpenSSH" version="9.6"/></port>
+      <port protocol="tcp" portid="80"><state state="open"/><service name="http" product="Apache httpd" version="2.4.58"/></port>
+      <port protocol="tcp" portid="5901"><state state="open"/><service name="vnc" product="TigerVNC"/></port>
+    </ports>
+  </host>
+</nmaprun>"""
+    }
+}

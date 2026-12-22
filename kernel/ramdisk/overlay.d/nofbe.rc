@@ -1,0 +1,4 @@
+# Injected by Magisk (overlay.d). Replace the vendor fstab with a copy that has no
+# fileencryption flag before init and vold read it, so /data stays unencrypted.
+on early-fs
+    mount none ${MAGISKTMP}/fstab.qcom /vendor/etc/fstab.qcom bind

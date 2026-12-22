@@ -1,15 +1,16 @@
-#!/bin/bash
-# Configure NetHunter KeX (VNC desktop) so it launches with one tap: set the VNC
-# password and point xstartup at XFCE. Runs inside the Kali chroot as root.
+#!/usr/bin/env bash
+# Configure NetHunter KeX (VNC desktop) bound to localhost by default for SSH-tunneled access.
+# Usage: kex-setup.sh [password]
+# Rollback: rm -f /root/.vnc/passwd /root/.vnc/xstartup
 set -uo pipefail
 PASS="${1:-kalinethunter}"
-# VNC requires 6..8 chars; truncate/pad into range.
-[ ${#PASS} -lt 6 ] && PASS="${PASS}nethunter"
+[ "${#PASS}" -lt 6 ] && PASS="${PASS}nethunter"
 PASS="$(printf '%s' "$PASS" | cut -c1-8)"
 mkdir -p /root/.vnc
-# -f reads the password from stdin and writes the passwd file to stdout (no tty needed).
-if command -v tigervncpasswd >/dev/null; then printf '%s' "$PASS" | tigervncpasswd -f > /root/.vnc/passwd
-elif command -v vncpasswd >/dev/null; then printf '%s' "$PASS" | vncpasswd -f > /root/.vnc/passwd
+if command -v tigervncpasswd >/dev/null 2>&1; then
+  printf '%s' "$PASS" | tigervncpasswd -f > /root/.vnc/passwd
+elif command -v vncpasswd >/dev/null 2>&1; then
+  printf '%s' "$PASS" | vncpasswd -f > /root/.vnc/passwd
 fi
 chmod 600 /root/.vnc/passwd
 
@@ -22,9 +23,6 @@ export XKL_XMODMAP_DISABLE=1
 exec dbus-launch --exit-with-session startxfce4
 EOF
 chmod 755 /root/.vnc/xstartup
-
-echo "KeX password set to: $PASS"
-[ -s /root/.vnc/passwd ] && echo "passwd file: ok ($(wc -c </root/.vnc/passwd) bytes)" || echo "passwd file: FAILED"
-echo "xstartup -> XFCE"
-command -v startxfce4 >/dev/null && echo "xfce: ok" || echo "xfce: MISSING"
+[ -s /root/.vnc/passwd ] && echo "passwd file: ok" || echo "passwd file: missing"
+command -v startxfce4 >/dev/null 2>&1 && echo "xfce: ok" || echo "xfce: missing"
 echo "kex-setup done"

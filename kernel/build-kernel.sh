@@ -99,10 +99,10 @@ IMG="out/arch/arm64/boot/Image.gz-dtb"
 [ -f "$IMG" ] || { log "no $IMG, see $OUT_DIR/build.log"; tail -40 "$OUT_DIR/build.log"; exit 1; }
 
 log "AnyKernel3"
-STAGE="$WORK/ak3-stage"; rm -rf "$STAGE"; cp -r "$AK3" "$STAGE"; rm -rf "$STAGE/.git"
+STAGE="$WORK/ak3-stage"; rm -rf "$STAGE"; cp -R "$AK3" "$STAGE"; rm -rf "$STAGE/.git"
 cp "$IMG" "$STAGE/Image.gz-dtb"
 # No-encryption overlay (needs Magisk in the ramdisk): ramdisk/ is merged into the boot ramdisk.
-cp -r "$HERE/ramdisk/." "$STAGE/ramdisk/"
+cp -R "$HERE/ramdisk/." "$STAGE/ramdisk/"
 sed -i 's/\r$//' "$STAGE/ramdisk/overlay.d/nofbe.rc" "$STAGE/ramdisk/overlay.d/sbin/fstab.qcom"
 cat > "$STAGE/anykernel.sh" <<'EOF'
 ### AnyKernel3 Ramdisk Mod Script

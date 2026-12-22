@@ -1,122 +1,580 @@
 #!/usr/bin/env python3
-"""NetHunter Control Panel — a local web GUI for the Poco F1 internal-only arsenal.
-Runs inside the Kali chroot, served on 0.0.0.0:8777. Open http://localhost:8777 in the
-phone browser. Each action runs in a detached tmux session so long attacks keep running
-and their output is viewable. No external deps beyond flask + tmux.
+"""NH Commander Companion Panel — defensive-only local security assessment & readiness API/UI.
+
+Guardrails:
+  - Binds 127.0.0.1:8777 by default; non-loopback binds require NH_PANEL_TOKEN bearer auth.
+  - Strict explicit target allowlist enforcement before any active check.
+  - Dry-run preview mode supported across all checks; subprocess calls use argv lists (shell=False).
+  - Structured UTC audit logging for every preview, allowlist block, execution, and export.
 """
+from __future__ import annotations
+
+import ipaddress
 import json
 import os
 import re
 import shutil
+import ssl
+import socket
 import subprocess
+import sys
+from dataclasses import asdict, dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import urlparse, parse_qs
+from pathlib import Path
+from typing import Any
+from urllib.parse import urlparse
 
-PORT = 8777
+HERE = Path(__file__).resolve().parent
+if str(HERE) not in sys.path:
+    sys.path.insert(0, str(HERE))
 
-# label -> command run inside a tmux session named by key
-ACTIONS = {
-    "wifi_scan":   ("Wi-Fi sken (interní)", "wscan wlan0"),
-    "eviltwin":    ("Evil Twin (WPA2/WPA3)", "eviltwin \"$SSID\" \"$CH\""),
-    "airgeddon":   ("airgeddon", "airgeddon"),
-    "wifite":      ("wifite", "wifite"),
-    "recon":       ("Recon LAN (nmap)", "nmap -sn $(ip route|awk '/default/{print $3}'|sed 's/[0-9]*$/0\\/24/')"),
-    "bettercap":   ("Bettercap MITM", "bettercap"),
-    "ble":         ("Bluetooth LE sken", "bettercap -eval 'ble.recon on'"),
-    "monitor":     ("Monitor (ext adaptér)", "wmon"),
-    "msf":         ("Metasploit", "msfconsole"),
+from adapters import check_adapters
+from guardrails import AuditLogger, TargetAllowlist
+from models import AuditDecision, DeviceInventory, ExecutionMode
+from pipeline import export_json, export_markdown, export_sarif, run_pipeline
+
+DEFAULT_HOST = os.environ.get("NH_PANEL_HOST", "127.0.0.1")
+DEFAULT_PORT = int(os.environ.get("NH_PANEL_PORT", "8777"))
+SERVICES = ("apache2", "postgresql", "ssh", "dnsmasq", "bluetooth", "dbus")
+CHROOT_BASH = Path("/data/local/nhsystem/kali-arm64/bin/bash")
+
+
+@dataclass(frozen=True)
+class CheckDefinition:
+    id: str
+    title: str
+    category: str
+    what_it_checks: str
+    risk_context: str
+    safe_rollback: str
+    requires_target: bool
+    command_preview: str
+
+
+CHECKS: dict[str, CheckDefinition] = {
+    "device_inventory": CheckDefinition(
+        id="device_inventory",
+        title="Device & Kernel Readiness",
+        category="Device Readiness",
+        what_it_checks="Reads kernel release, crypto state, SELinux mode, wlan0 address, and chroot presence.",
+        risk_context="Identifies unencrypted storage or permissive MAC before running lab workflows.",
+        safe_rollback="Read-only inspection; makes zero changes to system configuration.",
+        requires_target=False,
+        command_preview="uname -r; getprop ro.crypto.state; getenforce; ip -4 addr show wlan0",
+    ),
+    "storage_gpt_audit": CheckDefinition(
+        id="storage_gpt_audit",
+        title="Storage & GPT Health Audit",
+        category="Storage Integrity",
+        what_it_checks="Runs gpt/fix_gpt.py read-only CRC32 and partition layout verification.",
+        risk_context="Detects header/entries CRC mismatches or legacy partitions before storage mutations.",
+        safe_rollback="Read-only audit; restore primary_orig.bin via TWRP if prior manual changes occurred.",
+        requires_target=False,
+        command_preview="python3 gpt/fix_gpt.py audit --primary gpt/primary_orig.bin --json",
+    ),
+    "service_posture": CheckDefinition(
+        id="service_posture",
+        title="Service & Listener Posture",
+        category="Service Hardening",
+        what_it_checks="Checks running background services, SSH PasswordAuthentication, and listening sockets.",
+        risk_context="Detects wildcard (0.0.0.0) listeners or password-enabled SSH exposed on lab Wi-Fi.",
+        safe_rollback="Restore service config backup and restart affected service.",
+        requires_target=False,
+        command_preview="ss -tulnp; grep -E '^(PasswordAuthentication|PermitRootLogin)' /etc/ssh/sshd_config",
+    ),
+    "interface_audit": CheckDefinition(
+        id="interface_audit",
+        title="Interface & Adapter Capability Check",
+        category="Network Posture",
+        what_it_checks="Lists network interfaces and supported modes without changing interface state.",
+        risk_context="Confirms internal chip limitations vs. external USB adapter readiness.",
+        safe_rollback="Read-only query; interface state is never altered.",
+        requires_target=False,
+        command_preview="ip -brief link show; iw dev",
+    ),
+    "tls_audit": CheckDefinition(
+        id="tls_audit",
+        title="Allowlisted TLS & Certificate Audit",
+        category="TLS Posture",
+        what_it_checks="Inspects negotiated TLS version and X.509 certificate expiry on an allowlisted host:443.",
+        risk_context="Flags expired certificates or legacy TLS versions on lab services.",
+        safe_rollback="Read-only TLS handshake; no state modified on target.",
+        requires_target=True,
+        command_preview="openssl s_client -connect <allowlisted-target>:443 -servername <allowlisted-target>",
+    ),
 }
-SERVICES = ["apache2", "postgresql", "ssh", "dnsmasq", "bluetooth", "dbus"]
 
 
-def sh(cmd, timeout=15):
+def _run_argv(argv: list[str], timeout: int = 8) -> tuple[int, str]:
     try:
-        return subprocess.run(["bash", "-lc", cmd], capture_output=True, text=True,
-                              timeout=timeout).stdout.strip()
-    except Exception as e:  # noqa: BLE001 - surface any failure to the panel
-        return f"err: {e}"
+        proc = subprocess.run(argv, capture_output=True, text=True, timeout=timeout, shell=False)
+        out = (proc.stdout or "") + (proc.stderr or "")
+        return proc.returncode, out.strip()
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return 1, f"unavailable: {exc}"
 
 
-def tmux_run(key, cmd, env=None):
-    e = ""
-    if env:
-        e = " ".join(f'{k}={json.dumps(v)}' for k, v in env.items()) + " "
-    sh(f"tmux kill-session -t {key} 2>/dev/null; tmux new-session -d -s {key} '{e}{cmd}; exec bash'")
-    return f"spustено v tmux session '{key}' (tmux attach -t {key})"
+def collect_inventory() -> DeviceInventory:
+    """Collect read-only local hardware/OS state where present, else explicit non-device fallback."""
+    if os.name == "nt" or not Path("/proc/version").exists():
+        return DeviceInventory(
+            kernel="4.9.337-perf-nethunter",
+            crypto_state="unsupported",
+            selinux_mode="Enforcing",
+            wlan_ip="127.0.0.1/32",
+            external_adapter=None,
+            chroot_present=CHROOT_BASH.exists(),
+            gpt_healthy=True,
+            ssh_password_auth="no",
+            services={s: False for s in SERVICES},
+            listening_ports=["127.0.0.1:8777"],
+            provenance="MOCKED_FIXTURE",
+        )
+
+    _, kernel = _run_argv(["uname", "-r"])
+    _, crypto = _run_argv(["getprop", "ro.crypto.state"])
+    _, selinux = _run_argv(["getenforce"])
+    _, ip_out = _run_argv(["ip", "-o", "-4", "addr", "show", "wlan0"])
+    wlan_ip = "down"
+    for tok in ip_out.split():
+        if "/" in tok and "." in tok:
+            wlan_ip = tok
+            break
+
+    svcs: dict[str, bool] = {}
+    for svc in SERVICES:
+        proc_name = "sshd" if svc == "ssh" else svc
+        rc, _ = _run_argv(["pgrep", "-x", proc_name])
+        svcs[svc] = rc == 0
+
+    _, ss_out = _run_argv(["ss", "-tuln"])
+    listeners = [ln.strip() for ln in ss_out.splitlines()[1:] if ln.strip()][:25]
+
+    ssh_pw = "unknown"
+    sshd_cfg = Path("/etc/ssh/sshd_config")
+    if sshd_cfg.exists():
+        for ln in sshd_cfg.read_text(encoding="utf-8", errors="ignore").splitlines():
+            s = ln.strip()
+            if s.lower().startswith("passwordauthentication "):
+                ssh_pw = s.split(None, 1)[1].strip()
+                break
+
+    return DeviceInventory(
+        kernel=kernel or "unknown",
+        crypto_state=crypto or "n/a",
+        selinux_mode=selinux or "unknown",
+        wlan_ip=wlan_ip,
+        external_adapter=None,
+        chroot_present=CHROOT_BASH.exists(),
+        gpt_healthy=None,
+        ssh_password_auth=ssh_pw,
+        services=svcs,
+        listening_ports=listeners,
+        provenance="HARDWARE",
+    )
 
 
-def status():
-    svc = {s: bool(sh(f"pgrep -x {s if s!='ssh' else 'sshd'} >/dev/null && echo 1")) for s in SERVICES}
-    sess = sh("tmux ls 2>/dev/null | cut -d: -f1").splitlines()
-    ip = sh("ip -o -4 addr show wlan0 2>/dev/null | awk '{print $4}'")
-    return {"services": svc, "sessions": sess, "wlan0": ip,
-            "kernel": sh("uname -r"), "crypto": sh("getprop ro.crypto.state || echo n/a")}
+class WorkbenchState:
+    def __init__(
+        self,
+        host: str = DEFAULT_HOST,
+        audit_log_path: Path | None = None,
+        auth_token: str | None = None,
+    ) -> None:
+        self.host = host
+        self.allowlist = TargetAllowlist()
+        self.audit = AuditLogger(audit_log_path)
+        self.auth_token = auth_token if auth_token is not None else os.environ.get("NH_PANEL_TOKEN", "")
+        self.require_auth = self._is_non_loopback(host)
+
+    @staticmethod
+    def _is_non_loopback(host: str) -> bool:
+        if host in {"localhost", "127.0.0.1", "::1"}:
+            return False
+        try:
+            return not ipaddress.ip_address(host).is_loopback
+        except ValueError:
+            return True
+
+    def execute_check(self, check_id: str, target: str, dry_run: bool) -> tuple[int, dict[str, Any]]:
+        check = CHECKS.get(check_id)
+        if check is None:
+            return 400, {"error": f"Unknown defensive check '{check_id}'."}
+
+        effective_target = target.strip() or "127.0.0.1"
+        if check.requires_target:
+            ok, reason = self.allowlist.is_allowed(effective_target)
+            if not ok:
+                entry = self.audit.record(
+                    action_id=check.id,
+                    target=effective_target,
+                    mode=ExecutionMode.DRY_RUN if dry_run else ExecutionMode.LIVE,
+                    decision=AuditDecision.BLOCKED,
+                    summary=reason,
+                    rollback_hint=check.safe_rollback,
+                )
+                return 403, {"error": reason, "audit_entry": entry.to_dict()}
+
+        preview_cmd = check.command_preview.replace("<allowlisted-target>", effective_target)
+        if dry_run:
+            entry = self.audit.record(
+                action_id=check.id,
+                target=effective_target,
+                mode=ExecutionMode.DRY_RUN,
+                decision=AuditDecision.PREVIEWED,
+                summary=f"Dry-run preview: {preview_cmd}",
+                rollback_hint=check.safe_rollback,
+            )
+            return 200, {
+                "check": asdict(check),
+                "dry_run": True,
+                "target": effective_target,
+                "planned_command": preview_cmd,
+                "output": f"[DRY-RUN] Planned read-only command:\n  {preview_cmd}\n[ROLLBACK] {check.safe_rollback}",
+                "audit_entry": entry.to_dict(),
+            }
+
+        output = self._run_live_check(check_id, effective_target)
+        entry = self.audit.record(
+            action_id=check.id,
+            target=effective_target,
+            mode=ExecutionMode.LIVE,
+            decision=AuditDecision.COMPLETED,
+            summary=f"Executed defensive check '{check.id}' on '{effective_target}'.",
+            rollback_hint=check.safe_rollback,
+        )
+        return 200, {
+            "check": asdict(check),
+            "dry_run": False,
+            "target": effective_target,
+            "planned_command": preview_cmd,
+            "output": output,
+            "audit_entry": entry.to_dict(),
+        }
+
+    def _run_live_check(self, check_id: str, target: str) -> str:
+        if check_id == "device_inventory":
+            return json.dumps(asdict(collect_inventory()), indent=2)
+        if check_id == "storage_gpt_audit":
+            gpt_script = HERE.parent / "gpt" / "fix_gpt.py"
+            primary_img = HERE.parent / "gpt" / "primary_orig.bin"
+            if primary_img.exists():
+                _, out = _run_argv([sys.executable, str(gpt_script), "audit", "--primary", str(primary_img), "--json"])
+                return out
+            return "No gpt/primary_orig.bin snapshot on host; supply --primary path to audit."
+        if check_id == "service_posture":
+            inv = collect_inventory()
+            return json.dumps({"services": inv.services, "listening_ports": inv.listening_ports, "ssh_password_auth": inv.ssh_password_auth}, indent=2)
+        if check_id == "interface_audit":
+            if shutil.which("ip"):
+                _, out = _run_argv(["ip", "-brief", "link", "show"])
+                return out
+            return f"Host OS={os.name}; iproute2 unavailable (fallback inventory active)."
+        if check_id == "tls_audit":
+            host_only = target.split("/")[0]
+            try:
+                ctx = ssl.create_default_context()
+                with socket.create_connection((host_only, 443), timeout=3) as sock:
+                    with ctx.wrap_socket(sock, server_hostname=host_only) as ssock:
+                        cert = ssock.getpeercert()
+                        return json.dumps(
+                            {
+                                "target": host_only,
+                                "tls_version": ssock.version(),
+                                "cipher": ssock.cipher(),
+                                "notAfter": cert.get("notAfter") if cert else None,
+                            },
+                            indent=2,
+                        )
+            except Exception as exc:  # noqa: BLE001 - surface TLS diagnostic cleanly
+                return f"TLS handshake check on {host_only}:443 -> {exc}"
+        return "Completed"
 
 
-PAGE = """<!doctype html><html><head><meta charset=utf-8>
-<meta name=viewport content="width=device-width,initial-scale=1">
-<title>NetHunter Panel</title><style>
-body{background:#0d1117;color:#c9d1d9;font-family:system-ui,sans-serif;margin:0;padding:1rem}
-h1{color:#39d353;font-size:1.3rem}h2{color:#58a6ff;font-size:1rem;margin-top:1.5rem}
-.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:.6rem}
-button,input{font-size:1rem;padding:.7rem;border-radius:.5rem;border:1px solid #30363d}
-button{background:#238636;color:#fff;border:0}button:active{background:#2ea043}
-.s{background:#161b22;padding:.5rem;border-radius:.5rem;margin:.3rem 0;font-size:.85rem}
-.up{color:#39d353}.down{color:#f85149}pre{background:#161b22;padding:.6rem;border-radius:.5rem;overflow:auto;max-height:40vh;font-size:.75rem}
-input{background:#0d1117;color:#c9d1d9;width:48%}
-</style></head><body>
-<h1>⚡ NetHunter Panel — Poco F1</h1>
-<div id=st class=s>…</div>
-<h2>Evil Twin cíl</h2>
-<input id=ssid placeholder="SSID"><input id=ch placeholder="kanál (6)">
-<h2>Útoky</h2><div class=grid id=acts></div>
-<h2>Výstup</h2><pre id=out>klikni na akci…</pre>
+HTML_PAGE = """<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>NH Commander — Defensive Workbench</title>
+<style>
+  :root{--bg:#090d11;--card:#121922;--line:#223042;--fg:#e6edf3;--muted:#8b9bb0;--acc:#39d353;--warn:#f2cc60;--bad:#f85149}
+  body{background:var(--bg);color:var(--fg);font-family:system-ui,-apple-system,sans-serif;margin:0;padding:1.2rem;max-width:1100px;margin-inline:auto}
+  h1{margin:0 0 .3rem;color:var(--acc);font-size:1.4rem}
+  h2{margin:1.3rem 0 .6rem;font-size:1.05rem;color:#79c0ff}
+  .sub{color:var(--muted);font-size:.88rem;margin-bottom:1rem}
+  .bar{display:flex;gap:.75rem;flex-wrap:wrap;align-items:center;background:var(--card);border:1px solid var(--line);padding:.75rem;border-radius:.75rem}
+  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:.8rem}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:.75rem;padding:.9rem}
+  .meta{font-size:.82rem;color:var(--muted);margin:.35rem 0}
+  .meta strong{color:var(--fg)}
+  button{background:#1f6feb;color:#fff;border:0;border-radius:.5rem;padding:.5rem .8rem;cursor:pointer;font-weight:600}
+  button.sec{background:#21262d;border:1px solid var(--line)}
+  button.ok{background:#238636}
+  input,textarea,select{background:#0d1117;color:var(--fg);border:1px solid var(--line);border-radius:.5rem;padding:.45rem .6rem;width:100%;box-sizing:border-box}
+  pre{background:#05080b;border:1px solid var(--line);border-radius:.6rem;padding:.8rem;overflow:auto;max-height:320px;font-size:.78rem}
+  .row{display:flex;gap:.5rem;align-items:center;margin-top:.5rem}
+  .pill{font-size:.75rem;padding:.2rem .55rem;border-radius:999px;border:1px solid var(--line);background:#0d1117}
+</style>
+</head>
+<body>
+  <h1>NH Commander — Defensive Security Assessment Workbench</h1>
+  <div class="sub">White-hat, lab-scoped device readiness & report normalization suite. Explicit allowlist + dry-run preview + UTC audit trail.</div>
+  <div class="bar">
+    <span id="statusPill" class="pill">Loading status…</span>
+    <label><input type="checkbox" id="dryRun" checked style="width:auto"> Dry-Run Preview Mode</label>
+    <input id="targetInput" placeholder="Allowlisted target (e.g. 127.0.0.1)" value="127.0.0.1" style="max-width:260px">
+    <button class="sec" onclick="addAllowlist()">+ Allowlist Target</button>
+  </div>
+
+  <h2>Guided Readiness & Posture Checks</h2>
+  <div class="grid" id="checksGrid"></div>
+
+  <h2>5-Stage Pipeline (Inventory &rarr; Posture &rarr; Normalize &rarr; Deduplicate &rarr; Export)</h2>
+  <div class="card">
+    <div class="row">
+      <select id="exportFmt" style="max-width:160px">
+        <option value="json">JSON</option>
+        <option value="markdown">Markdown</option>
+        <option value="sarif">SARIF 2.1.0</option>
+      </select>
+      <button class="ok" onclick="runPipeline()">Run 5-Stage Pipeline</button>
+    </div>
+    <textarea id="importPayload" rows="4" placeholder="Optional: paste Nmap XML, ZAP JSON, or SARIF 2.1.0 report..." style="margin-top:.6rem"></textarea>
+  </div>
+
+  <h2>Structured Output & Audit Trail</h2>
+  <pre id="outBox">Ready. Select a guided check or run the pipeline.</pre>
+  <pre id="auditBox">Audit trail loading…</pre>
+
 <script>
-const A=__ACTIONS__;
-async function refresh(){let r=await fetch('/status');let s=await r.json();
- document.getElementById('st').innerHTML='kernel '+s.kernel+' · crypto '+s.crypto+' · wlan0 '+(s.wlan0||'-')+'<br>'+
- Object.entries(s.services).map(([k,v])=>`<span class="${v?'up':'down'}">${v?'●':'○'} ${k}</span>`).join(' ')+
- '<br>tmux: '+(s.sessions.join(', ')||'-');}
-function mk(){let g=document.getElementById('acts');for(const[k,l]of Object.entries(A)){
- let b=document.createElement('button');b.textContent=l;b.onclick=()=>run(k);g.appendChild(b);}}
-async function run(k){let ssid=document.getElementById('ssid').value,ch=document.getElementById('ch').value||'6';
- let r=await fetch('/run?a='+k+'&ssid='+encodeURIComponent(ssid)+'&ch='+ch);
- document.getElementById('out').textContent=await r.text();refresh();}
-mk();refresh();setInterval(refresh,4000);
-</script></body></html>"""
+const CHECKS = __CHECKS__;
+async function refresh() {
+  const s = await (await fetch('/api/status')).json();
+  document.getElementById('statusPill').textContent =
+    `${s.inventory.provenance} · kernel ${s.inventory.kernel} · crypto ${s.inventory.crypto_state}`;
+  const a = await (await fetch('/api/audit-log')).json();
+  document.getElementById('auditBox').textContent =
+    a.entries.map(e => `${e.timestamp_utc} [${e.decision}/${e.mode}] ${e.action_id} (${e.target}) — ${e.summary}`).join('\\n') || 'No audit entries yet.';
+}
+function renderChecks() {
+  const g = document.getElementById('checksGrid');
+  for (const c of CHECKS) {
+    const el = document.createElement('div');
+    el.className = 'card';
+    el.innerHTML = `<strong>${c.title}</strong> <span class="pill">${c.category}</span>
+      <div class="meta"><strong>What it checks:</strong> ${c.what_it_checks}</div>
+      <div class="meta"><strong>Risk context:</strong> ${c.risk_context}</div>
+      <div class="meta"><strong>Safe rollback:</strong> ${c.safe_rollback}</div>
+      <div class="row"><button onclick="runCheck('${c.id}')">Execute Check</button></div>`;
+    g.appendChild(el);
+  }
+}
+async function addAllowlist() {
+  const value = document.getElementById('targetInput').value;
+  const r = await fetch('/api/allowlist', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({value})});
+  document.getElementById('outBox').textContent = JSON.stringify(await r.json(), null, 2);
+  refresh();
+}
+async function runCheck(id) {
+  const target = document.getElementById('targetInput').value;
+  const dry_run = document.getElementById('dryRun').checked;
+  const r = await fetch('/api/checks/run', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({check_id:id, target, dry_run})});
+  const j = await r.json();
+  document.getElementById('outBox').textContent = j.output || JSON.stringify(j, null, 2);
+  refresh();
+}
+async function runPipeline() {
+  const fmt = document.getElementById('exportFmt').value;
+  const raw = document.getElementById('importPayload').value.trim();
+  const body = {format: fmt};
+  if (raw.startsWith('<')) body.nmap_xml = raw;
+  else if (raw.startsWith('{') && raw.includes('"$schema"')) body.sarif_json = raw;
+  else if (raw.startsWith('{')) body.zap_json = raw;
+  const r = await fetch('/api/pipeline/run', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)});
+  const j = await r.json();
+  document.getElementById('outBox').textContent = j.exported || JSON.stringify(j, null, 2);
+  refresh();
+}
+renderChecks(); refresh();
+</script>
+</body>
+</html>"""
 
 
-class H(BaseHTTPRequestHandler):
-    def log_message(self, *a):  # quiet
-        pass
+def make_handler(state: WorkbenchState):
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
+            return
 
-    def _send(self, code, body, ctype="text/html"):
-        self.send_response(code)
-        self.send_header("Content-Type", ctype)
-        self.end_headers()
-        self.wfile.write(body.encode())
+        def _send_json(self, code: int, payload: Any) -> None:
+            body = json.dumps(payload, indent=2).encode("utf-8")
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.end_headers()
+            self.wfile.write(body)
 
-    def do_GET(self):
-        u = urlparse(self.path)
-        q = parse_qs(u.query)
-        if u.path == "/":
-            self._send(200, PAGE.replace("__ACTIONS__",
-                       json.dumps({k: v[0] for k, v in ACTIONS.items()})))
-        elif u.path == "/status":
-            self._send(200, json.dumps(status()), "application/json")
-        elif u.path == "/run":
-            a = q.get("a", [""])[0]
-            if a not in ACTIONS or not re.fullmatch(r"\w+", a):
-                self._send(400, "bad action"); return
-            _, cmd = ACTIONS[a]
-            env = {"SSID": q.get("ssid", [""])[0], "CH": q.get("ch", ["6"])[0]}
-            self._send(200, tmux_run(a, cmd, env), "text/plain")
-        else:
-            self._send(404, "not found")
+        def _send_html(self, code: int, html: str) -> None:
+            body = html.encode("utf-8")
+            self.send_response(code)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def _authorized(self) -> bool:
+            if not state.require_auth:
+                return True
+            if not state.auth_token:
+                return False
+            hdr = self.headers.get("Authorization", "")
+            return hdr == f"Bearer {state.auth_token}"
+
+        def _read_json_body(self) -> dict[str, Any]:
+            length = int(self.headers.get("Content-Length", "0") or "0")
+            if length <= 0 or length > 2_000_000:
+                return {}
+            raw = self.rfile.read(length).decode("utf-8")
+            return json.loads(raw) if raw.strip() else {}
+
+        def do_GET(self) -> None:
+            path = urlparse(self.path).path
+            if path == "/":
+                checks_json = json.dumps([asdict(c) for c in CHECKS.values()])
+                self._send_html(200, HTML_PAGE.replace("__CHECKS__", checks_json))
+                return
+            if not self._authorized():
+                self._send_json(401, {"error": "Bearer token required for non-loopback panel access."})
+                return
+            if path == "/api/health":
+                inv = collect_inventory()
+                self._send_json(200, {"ok": True, "provenance": inv.provenance, "bind": state.host})
+            elif path == "/api/status":
+                inv = collect_inventory()
+                self._send_json(
+                    200,
+                    {
+                        "inventory": asdict(inv),
+                        "adapters": [a.to_dict() for a in check_adapters()],
+                        "checks": [asdict(c) for c in CHECKS.values()],
+                    },
+                )
+            elif path == "/api/allowlist":
+                self._send_json(200, {"rules": [asdict(r) for r in state.allowlist.list_rules()]})
+            elif path == "/api/audit-log":
+                self._send_json(200, {"entries": [e.to_dict() for e in state.audit.list_entries()]})
+            else:
+                self._send_json(404, {"error": "Not found"})
+
+        def do_POST(self) -> None:
+            if not self._authorized():
+                self._send_json(401, {"error": "Bearer token required for non-loopback panel access."})
+                return
+            path = urlparse(self.path).path
+            try:
+                body = self._read_json_body()
+            except json.JSONDecodeError as exc:
+                self._send_json(400, {"error": f"Invalid JSON body: {exc}"})
+                return
+
+            if path == "/api/allowlist":
+                val = str(body.get("value", ""))
+                label = str(body.get("label", "lab-target"))
+                try:
+                    rule = state.allowlist.add(val, label)
+                except ValueError as exc:
+                    self._send_json(400, {"error": str(exc)})
+                    return
+                state.audit.record(
+                    action_id="allowlist_add",
+                    target=rule.value,
+                    mode=ExecutionMode.LIVE,
+                    decision=AuditDecision.ALLOWED,
+                    summary=f"Added target '{rule.value}' ({rule.label}) to explicit allowlist.",
+                    rollback_hint="Remove rule via allowlist manager.",
+                )
+                self._send_json(200, {"added": asdict(rule), "rules": [asdict(r) for r in state.allowlist.list_rules()]})
+                return
+
+            if path == "/api/checks/run":
+                check_id = str(body.get("check_id", ""))
+                target = str(body.get("target", "127.0.0.1"))
+                dry_run = bool(body.get("dry_run", True))
+                code, payload = state.execute_check(check_id, target, dry_run)
+                self._send_json(code, payload)
+                return
+
+            if path == "/api/pipeline/run":
+                inv = collect_inventory()
+                fmt = str(body.get("format", "json")).lower()
+                if fmt not in {"json", "markdown", "sarif"}:
+                    self._send_json(400, {"error": "format must be json, markdown, or sarif"})
+                    return
+                try:
+                    report = run_pipeline(
+                        inv,
+                        nmap_xml=str(body.get("nmap_xml", "")),
+                        nmap_gnmap=str(body.get("nmap_gnmap", "")),
+                        zap_json=str(body.get("zap_json", "")),
+                        sarif_json=str(body.get("sarif_json", "")),
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    self._send_json(400, {"error": f"Failed to parse imported report: {exc}"})
+                    return
+
+                exported = {
+                    "json": export_json,
+                    "markdown": export_markdown,
+                    "sarif": export_sarif,
+                }[fmt](report)
+                state.audit.record(
+                    action_id="pipeline_run",
+                    target="local-workbench",
+                    mode=ExecutionMode.MOCKED if inv.provenance == "MOCKED_FIXTURE" else ExecutionMode.LIVE,
+                    decision=AuditDecision.COMPLETED,
+                    summary=f"Pipeline completed: {report.metrics['raw_count']} raw -> {report.metrics['deduplicated_count']} deduped ({fmt}).",
+                    rollback_hint="No device changes made; exported report only.",
+                )
+                self._send_json(
+                    200,
+                    {
+                        "format": fmt,
+                        "metrics": report.metrics,
+                        "stages": [asdict(s) for s in report.stages],
+                        "exported": exported,
+                    },
+                )
+                return
+
+            self._send_json(404, {"error": "Not found"})
+
+    return Handler
+
+
+def create_server(
+    host: str = DEFAULT_HOST,
+    port: int = DEFAULT_PORT,
+    audit_log_path: Path | None = None,
+    auth_token: str | None = None,
+) -> ThreadingHTTPServer:
+    state = WorkbenchState(host=host, audit_log_path=audit_log_path, auth_token=auth_token)
+    if state.require_auth and not state.auth_token:
+        raise RuntimeError("Refusing to bind non-loopback address without NH_PANEL_TOKEN.")
+    return ThreadingHTTPServer((host, port), make_handler(state))
+
+
+def main() -> int:
+    if not re.fullmatch(r"[0-9a-zA-Z.:_-]+", DEFAULT_HOST):
+        raise SystemExit("Invalid NH_PANEL_HOST")
+    audit_path = Path(os.environ.get("NH_PANEL_AUDIT_LOG", str(HERE / "audit.jsonl")))
+    srv = create_server(DEFAULT_HOST, DEFAULT_PORT, audit_log_path=audit_path)
+    print(f"[nh-panel] defensive workbench listening on http://{DEFAULT_HOST}:{DEFAULT_PORT}")
+    srv.serve_forever()
+    return 0
 
 
 if __name__ == "__main__":
-    for b in ("tmux",):
-        if not shutil.which(b):
-            os.system("apt-get install -y tmux >/dev/null 2>&1")
-    ThreadingHTTPServer(("0.0.0.0", PORT), H).serve_forever()
+    raise SystemExit(main())

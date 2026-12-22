@@ -1,0 +1,29 @@
+name: Bug Report
+description: Report a defect in the APK workbench, companion panel, GPT tool, or setup scripts
+labels: ["bug"]
+body:
+  - type: dropdown
+    id: component
+    attributes:
+      label: Component
+      options:
+        - Android APK (app/)
+        - Companion Panel & Pipeline (nh-panel/)
+        - GPT Storage Tool (gpt/fix_gpt.py)
+        - Postinstall / Build Scripts
+        - On-Device Verification Harness
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to Reproduce
+      description: Include target environment (Hardware vs Mocked Fixture), command, and exact error output.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected Behavior
+    validations:
+      required: true

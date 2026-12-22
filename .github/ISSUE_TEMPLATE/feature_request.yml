@@ -1,0 +1,17 @@
+name: Feature / Defensive Check Proposal
+description: Propose a white-hat, lab-scoped diagnostic check, parser, or UI improvement
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What defensive check or workflow gap does this address?
+    validations:
+      required: true
+  - type: textarea
+    id: guardrails
+    attributes:
+      label: Guardrail Plan (Allowlist, Dry-Run, Safe Rollback)
+      description: Describe how the check enforces explicit allowlists, previews safely in dry-run, and rolls back cleanly.
+    validations:
+      required: true

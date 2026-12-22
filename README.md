@@ -1,62 +1,102 @@
-# Poco F1 NetHunter — full build + NH Commander app
+# NH Commander — Defensive Security Assessment & Device-Readiness Workbench
 
-Turn a Xiaomi Poco F1 (beryllium, SDM845) into a self-contained Kali NetHunter pentest
-phone, and drive it from a native Android app. Everything here is scripted and reproducible.
+[![CI](https://github.com/kubaam/poco-f1-nethunter/actions/workflows/ci.yml/badge.svg)](https://github.com/kubaam/poco-f1-nethunter/actions/workflows/ci.yml)
+[![Release](https://github.com/kubaam/poco-f1-nethunter/actions/workflows/release.yml/badge.svg)](https://github.com/kubaam/poco-f1-nethunter/actions/workflows/release.yml)
 
-**This repo is for your own authorized security testing only.** Attacking networks or
-devices you don't own or have written permission to test is illegal.
+**NH Commander** is a standalone, defensive-first Android security assessment & device-readiness workbench (`com.ambry.nhcommander`) evolved from `kubaam/poco-f1-nethunter`. It combines a zero-CLI Material 3 / Jetpack Compose Android APK, a loopback-hardened companion web panel (`nh-panel/`), a read-only/dry-run UFS GPT storage auditor (`gpt/fix_gpt.py`), idempotent device readiness scripts (`postinstall/`), and a scripted on-device verification harness (`scripts/verify-device.{sh,ps1}`).
 
-## What it does, and how it beats the usual builds
+> **Strict White-Hat & Lab-Scoped Policy:** Every module enforces explicit target allowlists, dry-run previews, permission pre-checks, and UTC audit logs. Exploit payloads, credential crackers, rogue AP / deauth floods, and evasion tooling are explicitly excluded. See [RESPONSIBLE_USE.md](RESPONSIBLE_USE.md) and [SECURITY.md](SECURITY.md).
 
-| | typical NetHunter guide | this build |
+---
+
+## Architecture
+
+```mermaid
+flowchart TD
+    User["Operator (Zero-CLI UI)"] --> APK["NH Commander APK (Compose + ViewModel)"]
+    User --> WebUI["nh-panel Web UI (127.0.0.1:8777)"]
+
+    APK --> Guard["Guardrails: Allowlist + Dry-Run + Audit Log"]
+    WebUI --> Guard
+
+    Guard --> Checks["Guided Readiness & Posture Checks"]
+    Checks --> Device["Device Probe (Kernel, FBE, SELinux, Chroot, Services)"]
+    Checks --> GPT["gpt/fix_gpt.py (Read-Only Audit & Rollback Manifest)"]
+    Checks --> Adapters["Pinned Adapters (adapters/manifest.json + SHA-256)"]
+
+    Device --> Pipeline["5-Stage Pipeline"]
+    Imports["Imported Reports (Nmap XML/gnmap, ZAP JSON, SARIF 2.1.0)"] --> Pipeline
+    Pipeline --> Stages["inventory -> posture_audit -> normalize -> deduplicate -> export"]
+    Stages --> Exports["Prioritized Exports: JSON / Markdown / SARIF 2.1.0"]
+```
+
+---
+
+## 60-Second Quickstart
+
+### 1. Run Python Unit Tests & 5-Stage Pipeline Locally
+```bash
+pytest -v tests/
+python nh-panel/pipeline.py \
+  --nmap-xml tests/fixtures/nmap_sample.xml \
+  --zap-json tests/fixtures/zap_sample.json \
+  --sarif-json tests/fixtures/sarif_sample.json \
+  --format markdown
+```
+
+### 2. Start the Hardened Companion Panel (Loopback Only)
+```bash
+python nh-panel/app.py
+# Open http://127.0.0.1:8777
+```
+
+### 3. Build & Test the Standalone Android APK
+```bash
+cd app
+./setup-sdk.sh --dry-run   # inspect toolchain steps first
+./setup-sdk.sh             # installs JDK 17, Android SDK 34, Gradle 8.7 (SHA-256 verified)
+./build-apk.sh --with-android-test
+```
+
+### 4. Run On-Device Verification Harness (ADB)
+```bash
+./scripts/verify-device.sh                    # connected Android device
+./scripts/verify-device.sh --mock-if-no-device # CI / offline provenance report
+```
+
+---
+
+## Module Matrix
+
+| Module | Purpose | Guardrails & Verification |
 |---|---|---|
-| Install | manual, many steps | scripted end-to-end (`postinstall/`) |
-| Storage | left as-is | GPT fixed: old Windows-on-ARM `win`/`esp` removed, `userdata` grown to 113 GiB |
-| Encryption | FBE on | off (vendor fstab patched in-place + Magisk overlay) |
-| Kernel | stock LineageOS | custom: Wi-Fi injection drivers, USB HID gadget, **`CONFIG_SYSVIPC=y`** so PostgreSQL/`msfdb` actually run |
-| Services | start by hand | autostart at boot (Magisk `service.d`) — apache2, postgres, ssh, dnsmasq, bluetooth |
-| Control | app menus / web | **native app (`NH Commander`)** with live status + one-tap attacks |
-| WPA3 | "can't" | evil twin on the **internal** chip (AP mode verified), no adapter needed |
+| [`app/`](app/README.md) | Standalone Material 3 / Jetpack Compose APK (`Readiness`, `Checks`, `Pipeline`, `Reports`, `Audit`) | Dry-Run default, `AllowlistValidator`, `FixtureCommandExecutor` fallback, JUnit + Compose `androidTest` |
+| [`nh-panel/`](nh-panel/app.py) | Loopback companion API/UI (`app.py`), 5-stage pipeline (`pipeline.py`), guardrails (`guardrails.py`), adapter verifier (`adapters.py`) | `127.0.0.1` default, Bearer token for non-loopback, `shell=False`, UTC JSONL audit log, `pytest` suite |
+| [`gpt/fix_gpt.py`](gpt/fix_gpt.py) | Read-only 4096B UFS GPT health auditor, `--dry-run` repair planner, SHA-256 rollback manifest generator | CRC32 validation, overlap check, zero-write audit/dry-run modes, synthetic UFS `pytest` tests |
+| [`postinstall/`](postinstall/setup-all.sh) | Idempotent chroot mounter, service startup, passive wireless inventory helpers, readiness verifier | `bash -n` & `shellcheck` clean, `--dry-run` / `--unmount` / `--stop` rollback flags |
+| [`kernel/`](kernel/build-kernel.sh) | Reproducible Poco F1 (`beryllium`) LineageOS 22.2 NetHunter kernel build + AnyKernel3 packaging | Portable path resolution, `CONFIG_SYSVIPC=y`, verified `modules.builtin` |
+| [`adapters/manifest.json`](adapters/manifest.json) | Pinned optional companion tool versions, licenses, and SHA-256 checksums | No unverified live auto-downloads; graceful `FALLBACK_ACTIVE` when binaries are absent |
+| [`scripts/`](scripts/verify-device.sh) | Scripted ADB install, `logcat`, `am instrument`, `uiautomator dump`, screenshot & artifact collector | Explicit `REAL_HARDWARE` vs `MOCKED_FIXTURE` provenance table |
 
-## The stack
+---
 
-- **ROM:** LineageOS 22.2 (Android 15), single OS.
-- **Recovery:** TWRP 3.7.
-- **Root:** Magisk 31.
-- **Kernel:** `4.9.337-perf-nethunter` built from LineageOS source + Kali patches
-  (`kernel/build-kernel.sh`, WSL). Adds mac80211 + RTL8812AU/RTL8187/RT2800USB/ATH9K_HTC/MT7601U,
-  USB HID gadget (BadUSB), and SysV IPC. No-encryption overlay baked into the AnyKernel3 zip.
-- **NetHunter 2026.3** + full Kali chroot, all metapackages + extra offensive tooling.
+## Assessment Pipeline & Metrics
 
-## Internal-only capabilities (no external hardware)
+NH Commander measures quality strictly by **diagnostic accuracy, deterministic parsing, duplicate/false-positive reduction, recovery reliability, and workflow completion**:
 
-- **Evil twin / rogue AP** (`eviltwin <SSID>`) — bypasses WPA2 **and WPA3** by phishing the
-  passphrase; runs on the internal chip's AP mode (verified `AP-ENABLED`).
-- **HID / BadUSB** — phone acts as a USB keyboard into a target PC (configfs HID verified).
-- **Bluetooth, full network attacks over Wi-Fi** — nmap, metasploit (+DB), bettercap, responder, netexec…
-- Internal Wi-Fi **monitor/injection is NOT possible** — the WCN3990 firmware is RSA-signed
-  (TrustZone), so capture/injection needs a cheap USB adapter (RTL8812AU / RTL8821AU, e.g. D-Link DWA-172 rev A1).
+1. **`inventory`** — Captures kernel, crypto (`ro.crypto.state`), SELinux, chroot status, services, and listening sockets (explicitly tagging `REAL HARDWARE` vs `DEMO FIXTURE`).
+2. **`posture_audit`** — Evaluates storage encryption, permissive MAC, GPT CRC health, SSH `PasswordAuthentication`, and wildcard (`0.0.0.0`) listeners.
+3. **`normalize`** — Ingests Nmap XML / grepable (`-oG`), OWASP ZAP JSON, and SARIF 2.1.0 into one canonical `Finding` schema.
+4. **`deduplicate`** — Computes canonical `SHA-256(rule_id | asset | port)` fingerprints, merges corroborating sources, and reports raw vs. deduplicated counts.
+5. **`export`** — Ranks findings by `severity * confidence` and exports deterministic **JSON**, **Markdown**, and **SARIF 2.1.0**.
 
-## NH Commander app (`app/`)
+---
 
-Native Kotlin + Jetpack Compose + libsu. Live status card (kernel, encryption, wlan0,
-service dots) and one-tap buttons that launch each attack in a detached `tmux` session.
+## Documentation
 
-Build:
-```sh
-cd app && ./gradlew assembleDebug
-adb install -r app/build/outputs/apk/debug/app-debug.apk
-```
-
-## Layout
-
-```
-app/           NH Commander Android app (Kotlin/Compose)
-postinstall/   on-device setup: chroot, services, evil twin, KeX, app config, extra tools
-kernel/        kernel build + AnyKernel3 + no-FBE overlay (WSL)
-gpt/           GPT repair tool (remove win/esp, grow userdata)
-STATUS.md      full as-built state and recovery notes
-```
-
-Downloads, build outputs, images and signed blobs are gitignored — see `STATUS.md` for the
-exact firmware/ROM/tool versions and SHA-256 hashes used.
+- [Android Workbench Guide (`app/README.md`)](app/README.md)
+- [Hardware & Device Readiness Status (`STATUS.md`)](STATUS.md)
+- [Responsible Use Policy (`RESPONSIBLE_USE.md`)](RESPONSIBLE_USE.md)
+- [Security Policy (`SECURITY.md`)](SECURITY.md)
+- [Contributing Guide (`CONTRIBUTING.md`)](CONTRIBUTING.md)
+- [Changelog (`CHANGELOG.md`)](CHANGELOG.md)

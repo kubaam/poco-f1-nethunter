@@ -1,5 +1,5 @@
 #!/bin/bash
-cd /root/nh-kernel
+cd /root/nh-kernel || exit 1
 DX=dx4/drivers/staging/qcacld-3.0
 MY=android_kernel_xiaomi_sdm845/drivers/staging/qcacld-3.0
 echo "=== DX4 kernel version ==="; head -3 dx4/Makefile
