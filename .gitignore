@@ -34,3 +34,12 @@ test-results/
 .code-review-graph/
 *.log
 nhc-*.png
+
+# SecAudit Studio generated environments & local DBs
+secaudit-studio/.venv/
+secaudit-studio/**/.venv/
+secaudit-studio/frontend/node_modules/
+secaudit-studio/frontend/dist/
+secaudit-studio/**/*.db
+secaudit-studio/**/*.db-wal
+secaudit-studio/**/*.db-shm
