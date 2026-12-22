@@ -1,0 +1,25 @@
+# Large binaries / downloads — never commit
+dl/
+gpt/*.bin
+stock_gpt.json
+*.img
+*.zip
+*.tgz
+*.tar.xz
+*.apk
+*.mbn
+*.webp
+*.png
+
+# Build artifacts
+app/app/build/
+app/build/
+app/.gradle/
+app/local.properties
+app/gradle/wrapper/gradle-wrapper.jar
+kernel/out/
+**/__pycache__/
+
+# WSL/scratch
+*.log
+nhc-*.png
