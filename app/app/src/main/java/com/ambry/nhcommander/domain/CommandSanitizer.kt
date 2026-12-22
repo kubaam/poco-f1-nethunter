@@ -37,6 +37,15 @@ object CommandSanitizer {
             "curl -skI --max-time 4 ${shq("https://$hostOnly")} 2>&1 || echo 'HTTP_UNREACHABLE'"
     }
 
+    fun buildWebHygieneAudit(target: String): String {
+        val hostOnly = target.substringBefore("/")
+        return "${buildHttpHeadersAudit(target)}; echo '---PATHS---'; " +
+            "for p in ${Parsers.WEB_CANARY_PATH} /metrics /actuator /actuator/health /.env /.git/HEAD /swagger /swagger-ui.html /api/health; do " +
+            "c=\$(curl -sk -o /dev/null -w '%{http_code}' --max-time 2 ${shq("http://$hostOnly")}\"\$p\" 2>/dev/null || echo 000); " +
+            "[ \"\$c\" != \"000\" ] && echo \"PATH_STATUS \$c \$p\"; " +
+            "done || true"
+    }
+
     fun buildDnsAudit(): String {
         return "echo '---RESOLV---'; cat /etc/resolv.conf 2>/dev/null || true; " +
             "echo '---LOOKUP---'; getent hosts example.com 2>&1 || dig +time=2 +tries=1 example.com +short 2>&1 || true"

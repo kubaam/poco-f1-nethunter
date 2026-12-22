@@ -1,8 +1,10 @@
 param(
     [string]$ApkPath = "",
     [string]$TestApkPath = "",
+    [string]$ReleaseApkPath = "",
     [string]$ArtifactsDir = "",
     [string]$Serial = "",
+    [switch]$Release,
     [switch]$MockIfNoDevice
 )
 
@@ -10,6 +12,7 @@ $ErrorActionPreference = "Stop"
 $RepoRoot = Split-Path -Parent $PSScriptRoot
 if (-not $ApkPath) { $ApkPath = Join-Path $RepoRoot "app\app\build\outputs\apk\debug\app-debug.apk" }
 if (-not $TestApkPath) { $TestApkPath = Join-Path $RepoRoot "app\app\build\outputs\apk\androidTest\debug\app-debug-androidTest.apk" }
+if (-not $ReleaseApkPath) { $ReleaseApkPath = Join-Path $RepoRoot "app\app\build\outputs\apk\release\app-release.apk" }
 if (-not $ArtifactsDir) { $ArtifactsDir = Join-Path $RepoRoot "artifacts\device-verification" }
 
 New-Item -ItemType Directory -Force -Path $ArtifactsDir | Out-Null
@@ -84,6 +87,31 @@ Start-Sleep -Seconds 3
 Invoke-Adb @("shell", "uiautomator", "dump", "/sdcard/nhc_uidump.xml") | Out-Null
 Invoke-Adb @("pull", "/sdcard/nhc_uidump.xml", (Join-Path $ArtifactsDir "ui_dump.xml")) | Out-Null
 
+$releaseStatus = "SKIPPED"
+$releaseFlags = "N/A"
+if ($Release) {
+    if (-not (Test-Path $ReleaseApkPath)) { throw "Release APK missing: $ReleaseApkPath" }
+    Write-Host "[verify-device] Verifying non-debug release APK: $ReleaseApkPath"
+    Invoke-Adb @("uninstall", "com.ambry.nhcommander.test") 2>&1 | Out-Null
+    Invoke-Adb @("uninstall", "com.ambry.nhcommander") 2>&1 | Out-Null
+    $relInstall = Invoke-Adb @("install", "-r", $ReleaseApkPath) 2>&1
+    Add-Content -Path (Join-Path $ArtifactsDir "install.txt") -Value $relInstall -Encoding UTF8
+
+    $pkgDump = Invoke-Adb @("shell", "dumpsys", "package", "com.ambry.nhcommander") 2>&1
+    $flagsLine = ($pkgDump | Select-String -Pattern "pkgFlags=" | Select-Object -First 1).ToString().Trim()
+    $releaseFlags = $flagsLine
+    $hasDebug = $flagsLine -match "DEBUGGABLE"
+    if (-not $hasDebug -and $flagsLine -match "HAS_CODE") {
+        $releaseStatus = "PASSED (Non-Debuggable)"
+    } else {
+        $releaseStatus = "FAILED (Debuggable: $hasDebug)"
+    }
+
+    Invoke-Adb @("shell", "input", "keyevent", "KEYCODE_WAKEUP") | Out-Null
+    Invoke-Adb @("shell", "wm", "dismiss-keyguard") | Out-Null
+    Invoke-Adb @("shell", "am", "start", "-n", "com.ambry.nhcommander/.MainActivity") 2>&1 | Out-Null
+}
+
 $screenPath = Join-Path $ArtifactsDir "screen.png"
 $psi = New-Object System.Diagnostics.ProcessStartInfo
 $psi.FileName = $Adb
@@ -114,6 +142,7 @@ $jsonReport = @{
     checks = @(
         @{ name = "apk_install_and_launch"; provenance = "REAL_HARDWARE"; status = "PASSED" },
         @{ name = "instrumentation_tests"; provenance = $testProvenance; status = $testStatus },
+        @{ name = "release_non_debug_verification"; provenance = if ($Release) { "REAL_HARDWARE" } else { "SKIPPED" }; status = $releaseStatus; flags = $releaseFlags },
         @{ name = "ui_dump_and_screenshot"; provenance = "REAL_HARDWARE"; status = $uiStatus },
         @{ name = "logcat_capture"; provenance = "REAL_HARDWARE"; status = "CAPTURED" }
     )
@@ -129,6 +158,7 @@ $mdReport = @"
 |---|---|---|
 | APK Install & Launch | REAL_HARDWARE | PASSED |
 | Compose Instrumentation Tests | $testProvenance | $testStatus |
+| Release Non-Debug Verification | $(if ($Release) { "REAL_HARDWARE" } else { "SKIPPED" }) | $releaseStatus |
 | UI Hierarchy Dump & Screenshot | REAL_HARDWARE | $uiStatus |
 | Logcat Capture | REAL_HARDWARE | CAPTURED |
 "@

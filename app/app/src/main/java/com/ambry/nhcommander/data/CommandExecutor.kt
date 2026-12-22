@@ -67,9 +67,9 @@ class LibsuCommandExecutor : CommandExecutor {
             echo "---IW_DEV---"
             iw dev 2>/dev/null || true
             echo "---IW_LIST---"
-            iw list 2>/dev/null | grep -E 'Wiphy|Band |MHz|HT|VHT|HE|monitor|Supported interface modes|Supported TX frame' | head -n 45 || true
+            iw list 2>/dev/null | grep -E 'Wiphy|Supported interface modes|\* (managed|AP|monitor|IBSS|P2P)|Supported TX frame|\* [256][0-9]{3}(\.0)? MHz|Band [0-9]|HT20|VHT Cap|HE |DFS|radar detection' | head -n 110 || true
             echo "---IW_REG---"
-            iw reg get 2>/dev/null | head -n 10 || true
+            iw reg get 2>/dev/null | grep -E '^(global|phy#|country )' | head -n 15 || true
             echo "---RFKILL---"
             rfkill list 2>/dev/null || true
             echo "---BT_DUMP---"

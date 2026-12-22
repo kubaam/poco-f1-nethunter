@@ -11,8 +11,8 @@ android {
         applicationId = "com.ambry.nhcommander"
         minSdk = 26
         targetSdk = 34
-        versionCode = 3
-        versionName = "2.1.0-defensive"
+        versionCode = 4
+        versionName = "2.2.0-defensive"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 

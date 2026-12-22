@@ -17,6 +17,9 @@ import javax.xml.parsers.DocumentBuilderFactory
  */
 object Parsers {
 
+    /** Path no server should have; a 200 here means the server answers 200 to everything. */
+    const val WEB_CANARY_PATH = "/nhc-canary-does-not-exist"
+
     private data class PortPolicy(
         val title: String,
         val severity: Severity,
@@ -91,6 +94,8 @@ object Parsers {
 
         fun flush() {
             val b = bssid ?: return
+            // iw prints the Privacy capability before RSN/WPA, so WEP is only known once the whole BSS is read.
+            if (hasRsn || hasWpa) hasWep = false
             val posture = when {
                 hasRsn && akms.contains("SAE") && akms.contains("PSK") -> "WPA2/WPA3 (Transition Mode)"
                 hasRsn && akms.contains("SAE") -> "WPA3 (SAE Protected)"
@@ -126,7 +131,7 @@ object Parsers {
                 l.startsWith("signal:") -> signal = l.removePrefix("signal:").trim()
                 l.startsWith("RSN:") -> hasRsn = true
                 l.startsWith("WPA:") -> hasWpa = true
-                l.contains("Privacy") && !hasRsn && !hasWpa -> hasWep = true
+                l.contains("Privacy") -> hasWep = true
                 l.startsWith("DS Parameter set: channel") -> channel = l.substringAfter("channel").trim()
                 l.startsWith("* primary channel:") -> channel = l.substringAfter("channel:").trim()
                 l.contains("Pairwise ciphers:") || l.contains("Group cipher:") -> {
@@ -303,6 +308,88 @@ object Parsers {
         return devices.values.sortedWith(compareBy<DiscoveredDevice> { it.ip != gatewayIp }.thenBy { it.ip })
     }
 
+    fun computeChannelCongestion(networks: List<WirelessNetworkSummary>): Map<String, Int> {
+        val counts = mutableMapOf<String, Int>()
+        for (n in networks) {
+            val ch = n.channel.trim()
+            if (ch.isNotEmpty() && ch != "?") {
+                counts[ch] = (counts[ch] ?: 0) + 1
+            }
+        }
+        return counts.toSortedMap(compareBy { it.toIntOrNull() ?: 999 })
+    }
+
+    fun detectBssidDrift(
+        current: List<WirelessNetworkSummary>,
+        knownBaseline: Map<String, Set<String>>, // ssid -> set of known bssids
+    ): List<Finding> {
+        val findings = mutableListOf<Finding>()
+        for (n in current) {
+            val ssid = n.ssid.trim()
+            val bssid = n.bssid.trim()
+            if (ssid.isEmpty() || ssid == "<hidden network>" || bssid.isEmpty()) continue
+            val known = knownBaseline[ssid] ?: continue
+            if (bssid !in known) {
+                val asset = "wifi:$ssid ($bssid)"
+                findings += Finding(
+                    fingerprint = AssessmentPipeline.fingerprint("WIFI-BSSID-DRIFT", bssid),
+                    ruleId = "WIFI-BSSID-DRIFT",
+                    title = "New BSSID $bssid detected for known SSID '$ssid'",
+                    severity = Severity.MEDIUM,
+                    category = "Wi-Fi Drift / Anomaly",
+                    asset = asset,
+                    evidence = "bssid=$bssid channel=${n.channel} signal=${n.signal} (known=${known.joinToString()})",
+                    whatItChecks = "Compares observed BSSIDs against the established SQLite WAL baseline for this SSID.",
+                    riskContext = "A new unverified BSSID advertising a known SSID may indicate a rogue AP or unauthorized extender.",
+                    remediation = "Verify physical AP MAC address and confirm if a new access point or mesh node was added.",
+                    safeRollback = "Read-only passive comparison; no changes made.",
+                    sourceTool = "iw-drift",
+                    confidence = 0.85,
+                    cvssScore = 5.3,
+                )
+            }
+        }
+        return findings
+    }
+
+    fun parseWebPathExposure(target: String, lines: List<String>): List<Finding> {
+        val findings = mutableListOf<Finding>()
+        val hostOnly = target.substringBefore("/")
+        if (lines.any { it.trim() == "PATH_STATUS 200 $WEB_CANARY_PATH" }) return findings
+        for (raw in lines) {
+            val l = raw.trim()
+            if (!l.startsWith("PATH_STATUS ")) continue
+            val parts = l.split(" ")
+            if (parts.size >= 3) {
+                val code = parts[1]
+                val path = parts[2]
+                if (code in setOf("200", "206")) {
+                    val isCritical = path.contains(".env") || path.contains(".git")
+                    val sev = if (isCritical) Severity.HIGH else Severity.MEDIUM
+                    val cvss = if (isCritical) 7.5 else 5.3
+                    val asset = "http://$hostOnly$path"
+                    findings += Finding(
+                        fingerprint = AssessmentPipeline.fingerprint("WEB-EXPOSED-PATH-$path", asset),
+                        ruleId = "WEB-EXPOSED-PATH",
+                        title = "Exposed sensitive web endpoint $path ($code)",
+                        severity = sev,
+                        category = "Web & API Posture",
+                        asset = asset,
+                        evidence = "HTTP $code returned on $path",
+                        whatItChecks = "Checks common sensitive debug, metadata, and configuration paths.",
+                        riskContext = "Publicly accessible debug endpoints or environment files can leak credentials or architectural secrets.",
+                        remediation = "Block external access to $path in your web server / reverse proxy config.",
+                        safeRollback = "Restore configuration directive if path is intentionally public.",
+                        sourceTool = "curl-hygiene",
+                        confidence = 0.95,
+                        cvssScore = cvss,
+                    )
+                }
+            }
+        }
+        return findings
+    }
+
     fun parseHttpSecurityHeaders(target: String, headerLines: List<String>): List<Finding> {
         val statusLine = headerLines.firstOrNull { it.startsWith("HTTP/") } ?: return emptyList()
         val lowerHeaders = headerLines.map { it.lowercase() }
@@ -326,6 +413,7 @@ object Parsers {
                 safeRollback = "Remove the header directive from web server config and reload.",
                 sourceTool = "curl-headers",
                 confidence = 0.90,
+                cvssScore = 3.1,
             )
         }
         if (missing("X-Frame-Options") && missing("Content-Security-Policy")) {
@@ -343,6 +431,43 @@ object Parsers {
                 safeRollback = "Remove the header rule from web server config.",
                 sourceTool = "curl-headers",
                 confidence = 0.88,
+                cvssScore = 5.0,
+            )
+        }
+        if (missing("Strict-Transport-Security") && !target.startsWith("127.") && !target.startsWith("10.") && !target.startsWith("192.168.")) {
+            findings += Finding(
+                fingerprint = AssessmentPipeline.fingerprint("WEB-MISSING-HSTS", asset),
+                ruleId = "WEB-MISSING-HSTS",
+                title = "Missing Strict-Transport-Security (HSTS) header on $target",
+                severity = Severity.LOW,
+                category = "Web Security Headers",
+                asset = asset,
+                evidence = "$statusLine (HSTS not advertised)",
+                whatItChecks = "Verifies HTTP Strict Transport Security enforcement.",
+                riskContext = "Browsers may attempt unencrypted HTTP fallback connections.",
+                remediation = "Configure `Strict-Transport-Security: max-age=31536000; includeSubDomains`.",
+                safeRollback = "Reduce max-age or remove header directive.",
+                sourceTool = "curl-headers",
+                confidence = 0.85,
+                cvssScore = 3.5,
+            )
+        }
+        if (lowerHeaders.any { it.startsWith("access-control-allow-origin: *") }) {
+            findings += Finding(
+                fingerprint = AssessmentPipeline.fingerprint("WEB-CORS-WILDCARD", asset),
+                ruleId = "WEB-CORS-WILDCARD",
+                title = "Permissive CORS wildcard (Access-Control-Allow-Origin: *) on $target",
+                severity = Severity.LOW,
+                category = "Web Security Headers",
+                asset = asset,
+                evidence = "Access-Control-Allow-Origin: *",
+                whatItChecks = "Inspects Cross-Origin Resource Sharing policy headers.",
+                riskContext = "Wildcard origin permits cross-origin requests from any website.",
+                remediation = "Restrict Access-Control-Allow-Origin to specific trusted domains.",
+                safeRollback = "Revert CORS configuration.",
+                sourceTool = "curl-headers",
+                confidence = 0.90,
+                cvssScore = 3.7,
             )
         }
         return findings

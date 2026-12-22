@@ -258,3 +258,63 @@ def test_api_never_returns_403_and_tags_unverified_scope(tmp_path: Path) -> None
         assert "VERIFIED SCOPE NOTE" in html_res.text
 
     app.state.db.close()
+
+
+def test_interface_circuit_breaker_trip_and_cooldown() -> None:
+    from backend.exec_runner import InterfaceCircuitBreaker
+
+    breaker = InterfaceCircuitBreaker(failure_threshold=2, cooldown_sec=0.2)
+    assert not breaker.is_open("wlan0")
+    assert not breaker.record_fault("wlan0")
+    assert not breaker.is_open("wlan0")
+
+    # Second fault trips circuit breaker
+    tripped = breaker.record_fault("wlan0")
+    assert tripped
+    assert breaker.is_open("wlan0")
+
+    time.sleep(0.25)
+    # Cooldown expires
+    assert not breaker.is_open("wlan0")
+
+    breaker.record_fault("wlan0")
+    breaker.record_success("wlan0")
+    assert breaker.fault_count("wlan0") == 0
+
+
+def test_ble_audit_parser() -> None:
+    from backend.modules.ble_audit import parse_bluetoothctl_devices
+
+    output = """
+    Device AA:BB:CC:DD:EE:01 SmartThermometer
+    Device 11:22:33:44:55:66 
+    Device 00:11:22:33:44:55 TestBeacon
+    """
+    devs = parse_bluetoothctl_devices(output)
+    assert len(devs) == 3
+    assert devs[0]["mac"] == "AA:BB:CC:DD:EE:01"
+    assert devs[0]["name"] == "SmartThermometer"
+    assert devs[1]["name"] == "<unnamed>"
+
+
+def test_lan_audit_risky_ports_classification() -> None:
+    from backend.modules.lan_audit import RISKY_PORTS
+
+    assert 21 in RISKY_PORTS and RISKY_PORTS[21][0] == "FTP"
+    assert 23 in RISKY_PORTS and RISKY_PORTS[23][0] == "Telnet"
+    assert 445 in RISKY_PORTS and RISKY_PORTS[445][0] == "SMB"
+    assert 3389 in RISKY_PORTS and RISKY_PORTS[3389][0] == "RDP"
+    assert 5900 in RISKY_PORTS and RISKY_PORTS[5900][0] == "VNC"
+
+
+def test_api_websocket_event_stream(tmp_path: Path) -> None:
+    app = create_app(db_path=tmp_path / "ws.db")
+    with TestClient(app) as client:
+        with client.websocket_connect("/ws") as ws:
+            # Emit a job event and verify it is received over websocket
+            asyncio.run(app.state.hub.emit("preflight.status", {"status": "ok"}))
+            data = ws.receive_json()
+            assert data["event"] == "preflight.status"
+            assert data["payload"]["status"] == "ok"
+    app.state.db.close()
+

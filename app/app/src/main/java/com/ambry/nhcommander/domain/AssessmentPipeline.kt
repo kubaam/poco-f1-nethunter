@@ -311,7 +311,16 @@ object AssessmentPipeline {
         sb.appendLine("</style></head><body>")
         sb.appendLine("<h1>NH Commander Defensive Assessment Report</h1>")
         sb.appendLine("<div class='banner'>${esc(scopeTag)} · Device: ${esc(readiness.kernel)} (${esc(readiness.provenance.badge)}) · UTC: ${esc(generatedUtc)}</div>")
-        sb.appendLine("<p><strong>Summary:</strong> ${metrics.rawCount} raw checks &rarr; ${metrics.deduplicatedCount} unique findings (${metrics.duplicatesMerged} duplicates merged).</p>")
+        sb.appendLine("<p><strong>Summary:</strong> ${metrics.rawCount} raw checks &rarr; ${metrics.deduplicatedCount} unique findings (${metrics.duplicatesMerged} duplicates merged in ${metrics.elapsedMs}ms).</p>")
+        if (stages.isNotEmpty()) {
+            sb.appendLine("<h2>Assessment Pipeline Stages</h2>")
+            sb.appendLine("<table style='width:100%;border-collapse:collapse;margin-bottom:16px;font-size:12px;'>")
+            sb.appendLine("<thead><tr style='background:#f1f5f9;text-align:left;'><th style='padding:6px;'>Stage</th><th style='padding:6px;'>Status</th><th style='padding:6px;'>Input</th><th style='padding:6px;'>Output</th><th style='padding:6px;'>Notes</th></tr></thead><tbody>")
+            for (st in stages) {
+                sb.appendLine("<tr style='border-bottom:1px solid #e2e8f0;'><td style='padding:6px;'><code>${esc(st.id)}</code></td><td style='padding:6px;'>${esc(st.status)}</td><td style='padding:6px;'>${st.inputCount}</td><td style='padding:6px;'>${st.outputCount}</td><td style='padding:6px;'>${esc(st.notes)}</td></tr>")
+            }
+            sb.appendLine("</tbody></table>")
+        }
         sb.appendLine("<h2>Findings &amp; Plain-English Fixes</h2>")
         for ((idx, f) in findings.withIndex()) {
             val badgeClass = when (f.severity) {

@@ -107,6 +107,10 @@ fun WorkbenchApp(viewModel: WorkbenchViewModel) {
         onToggleScopeDialog = viewModel::toggleScopeDialog,
         onSelectScopeNote = viewModel::selectScopeNote,
         onCreateScopeNote = viewModel::createScopeNote,
+        onToggleAutoMonitor = {
+            if (state.autoMonitorRunning) viewModel.stopAutoMonitor() else viewModel.startAutoMonitor()
+        },
+        onSelectAssetTransport = viewModel::setAssetTransportFilter,
         onSoftReset = viewModel::softResetAdapter,
         onAddAllowlist = viewModel::addAllowlistTarget,
         onRunOneTapFull = viewModel::runOneTapFullAssessment,
@@ -142,6 +146,8 @@ fun WorkbenchScaffold(
     onToggleScopeDialog: (Boolean) -> Unit,
     onSelectScopeNote: (String?) -> Unit,
     onCreateScopeNote: (String, String, String) -> Unit,
+    onToggleAutoMonitor: () -> Unit,
+    onSelectAssetTransport: (String) -> Unit,
     onSoftReset: (String) -> Unit,
     onAddAllowlist: (String, String) -> Unit,
     onRunOneTapFull: () -> Unit,
@@ -248,7 +254,6 @@ fun WorkbenchScaffold(
                 state = state,
                 onToggleDryRun = onToggleDryRun,
                 onToggleDemoFixture = onToggleDemoFixture,
-                onToggleUiMode = onToggleUiMode,
                 onToggleOptInLabRf = onToggleOptInLabRf,
             )
 
@@ -290,7 +295,10 @@ fun WorkbenchScaffold(
                         onSoftReset = onSoftReset,
                         onOpenCustomDialog = { onToggleCustomTargetDialog(true) },
                         onOpenScopeDialog = { onToggleScopeDialog(true) },
+                        onSelectScopeNote = onSelectScopeNote,
                         onToggleDiffFirst = onToggleDiffFirst,
+                        onToggleAutoMonitor = onToggleAutoMonitor,
+                        onSelectAssetTransport = onSelectAssetTransport,
                         onOpenChecksTab = { onSelectTab(WorkbenchTab.CHECKS) },
                     )
                     WorkbenchTab.CHECKS -> EasyChecksTab(
@@ -365,7 +373,6 @@ private fun EasyControlBar(
     state: WorkbenchUiState,
     onToggleDryRun: (Boolean) -> Unit,
     onToggleDemoFixture: (Boolean) -> Unit,
-    onToggleUiMode: (UiMode) -> Unit,
     onToggleOptInLabRf: (Boolean) -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
@@ -480,7 +487,10 @@ private fun EasyReadinessTab(
     onSoftReset: (String) -> Unit,
     onOpenCustomDialog: () -> Unit,
     onOpenScopeDialog: () -> Unit,
+    onSelectScopeNote: (String?) -> Unit,
     onToggleDiffFirst: (Boolean) -> Unit,
+    onToggleAutoMonitor: () -> Unit,
+    onSelectAssetTransport: (String) -> Unit,
     onOpenChecksTab: () -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
@@ -560,6 +570,37 @@ private fun EasyReadinessTab(
                         onClick = onOpenChecksTab,
                         modifier = Modifier.weight(1f),
                     ) { Text("All 14 Checks", fontSize = 12.sp) }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(cs.surface.copy(alpha = 0.6f)).padding(8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            if (state.autoMonitorRunning) "Auto-Monitor: Active" else "Auto-Monitor: Idle",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (state.autoMonitorRunning) NhGreen else cs.onSurface,
+                        )
+                        Text(
+                            state.autoStageHeadline.ifBlank { "Runs 1-by-1 sequential checks with zero typing" },
+                            fontSize = 10.5.sp,
+                            color = cs.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Button(
+                        onClick = onToggleAutoMonitor,
+                        modifier = Modifier.testTag("btn_toggle_auto_monitor"),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (state.autoMonitorRunning) cs.error else cs.secondary,
+                            contentColor = if (state.autoMonitorRunning) cs.onError else cs.onSecondary,
+                        ),
+                    ) {
+                        Text(if (state.autoMonitorRunning) "Stop Loop" else "Start Auto-Monitor", fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                    }
                 }
             }
         }
@@ -649,6 +690,24 @@ private fun EasyReadinessTab(
                     }
                     TextButton(onClick = onOpenScopeDialog) { Text("+ Scope Note", fontSize = 12.sp) }
                 }
+                // Scope Note Selector Chips
+                if (state.scopeNotes.isNotEmpty()) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        FilterChip(
+                            selected = state.selectedScopeNoteId == null,
+                            onClick = { onSelectScopeNote(null) },
+                            label = { Text("Unverified (WARN)", fontSize = 10.5.sp) },
+                        )
+                        state.scopeNotes.forEach { sn ->
+                            FilterChip(
+                                selected = state.selectedScopeNoteId == sn.noteId,
+                                onClick = { onSelectScopeNote(sn.noteId) },
+                                label = { Text("${sn.engagementLabel} (${sn.operatorName})", fontSize = 10.5.sp) },
+                            )
+                        }
+                    }
+                }
+
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Text("Baseline Assets (${state.inventoryAssets.size})", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -661,9 +720,26 @@ private fun EasyReadinessTab(
                         )
                     }
                 }
-                if (state.inventoryAssets.isNotEmpty()) {
+                // Transport Filter Chips
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    listOf("all" to "All", "wifi" to "Wi-Fi", "lan" to "LAN", "ble" to "BLE", "web" to "Web", "rf" to "RF").forEach { (tr, label) ->
+                        FilterChip(
+                            selected = state.assetTransportFilter == tr,
+                            onClick = { onSelectAssetTransport(tr) },
+                            label = { Text(label, fontSize = 10.5.sp) },
+                        )
+                    }
+                }
+
+                val filteredAssets = state.inventoryAssets.filter {
+                    state.assetTransportFilter == "all" || it.transport.equals(state.assetTransportFilter, ignoreCase = true)
+                }
+                if (filteredAssets.isNotEmpty()) {
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        state.inventoryAssets.take(6).forEach { asset ->
+                        filteredAssets.take(6).forEach { asset ->
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -699,6 +775,13 @@ private fun EasyReadinessTab(
                         state.checks.find { it.id == "wifi_inventory" }?.let { wifiCheck ->
                             TextButton(onClick = { onRunCheck(wifiCheck, null) }, enabled = !state.busy) {
                                 Text("Rescan", fontSize = 12.sp)
+                            }
+                        }
+                    }
+                    if (state.channelCongestion.isNotEmpty()) {
+                        Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            state.channelCongestion.forEach { (ch, count) ->
+                                StatusChip("Ch $ch: $count AP${if (count > 1) "s" else ""}", if (count >= 3) NhAmber else cs.primary)
                             }
                         }
                     }

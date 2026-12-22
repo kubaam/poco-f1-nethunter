@@ -166,4 +166,77 @@ class ParsersAndPipelineTest {
         assertTrue(!html.contains("<script>alert(1)</script>"))
         assertTrue(html.contains("WARN_UNVERIFIED_SCOPE"))
     }
+
+    @Test
+    fun parsesChannelCongestionAndRogueBssidDrift() {
+        val nets = listOf(
+            com.ambry.nhcommander.model.WirelessNetworkSummary("HomeNet", "cc:2d:e0:5c:c3:91", "8", "-30 dBm", "WPA2", false),
+            com.ambry.nhcommander.model.WirelessNetworkSummary("OtherNet", "cc:2d:e0:5c:c3:92", "8", "-45 dBm", "WPA2", false),
+            com.ambry.nhcommander.model.WirelessNetworkSummary("HomeNet", "cc:2d:e0:5c:c3:93", "8", "-27 dBm", "WPA2", false),
+            com.ambry.nhcommander.model.WirelessNetworkSummary("FiveG", "cc:2d:e0:5c:c3:94", "36", "-60 dBm", "WPA3", false),
+        )
+        val congestion = Parsers.computeChannelCongestion(nets)
+        assertEquals(3, congestion["8"])
+        assertEquals(1, congestion["36"])
+
+        val knownBaseline = mapOf("HomeNet" to setOf("cc:2d:e0:5c:c3:91"))
+        val driftFindings = Parsers.detectBssidDrift(nets, knownBaseline)
+        assertEquals(1, driftFindings.size)
+        assertEquals("WIFI-BSSID-DRIFT", driftFindings[0].ruleId)
+        assertTrue(driftFindings[0].evidence.contains("cc:2d:e0:5c:c3:93"))
+    }
+
+    @Test
+    fun parsesWebPathExposureAndSecurityHeaders() {
+        val pathLines = listOf(
+            "HTTP/1.1 200 OK",
+            "---PATHS---",
+            "PATH_STATUS 200 /.env",
+            "PATH_STATUS 200 /metrics",
+            "PATH_STATUS 404 /swagger",
+        )
+        val pathFindings = Parsers.parseWebPathExposure("10.10.10.1", pathLines)
+        assertEquals(2, pathFindings.size)
+        assertTrue(pathFindings.any { it.title.contains("/.env") && it.severity == Severity.HIGH })
+        assertTrue(pathFindings.any { it.title.contains("/metrics") && it.severity == Severity.MEDIUM })
+
+        val corsLines = listOf(
+            "HTTP/1.1 200 OK",
+            "Access-Control-Allow-Origin: *",
+            "Content-Type: application/json",
+        )
+        val corsFindings = Parsers.parseHttpSecurityHeaders("10.10.10.1", corsLines)
+        assertTrue(corsFindings.any { it.ruleId == "WEB-CORS-WILDCARD" })
+    }
+
+    @Test
+    fun privacyCapabilityBeforeRsnIsNotReportedAsWep() {
+        val nets = Parsers.parseWirelessInventory(
+            listOf(
+                "BSS 00:11:22:33:44:55(on wlan0)",
+                "\tcapability: ESS Privacy ShortSlotTime (0x0431)",
+                "\tSSID: Secure",
+                "\tRSN:\t * Version: 1",
+                "\t\t * Pairwise ciphers: CCMP",
+                "\t\t * Authentication suites: PSK",
+                "BSS 00:11:22:33:44:66(on wlan0)",
+                "\tcapability: ESS Privacy (0x0011)",
+                "\tSSID: OldWep",
+            )
+        )
+        assertEquals(listOf(false, true), nets.map { it.legacyRisk })
+        assertEquals("WEP (Broken)", nets[1].securityPosture)
+    }
+
+    @Test
+    fun webPathRedirectsAndCatchAllPagesAreNotExposures() {
+        val redirects = listOf("PATH_STATUS 302 /.env", "PATH_STATUS 301 /metrics")
+        assertTrue(Parsers.parseWebPathExposure("10.10.10.1", redirects).isEmpty())
+
+        val catchAll = listOf("PATH_STATUS 200 ${Parsers.WEB_CANARY_PATH}", "PATH_STATUS 200 /.env")
+        assertTrue(Parsers.parseWebPathExposure("10.10.10.1", catchAll).isEmpty())
+
+        val normal = listOf("PATH_STATUS 404 ${Parsers.WEB_CANARY_PATH}", "PATH_STATUS 200 /.env")
+        assertEquals(1, Parsers.parseWebPathExposure("10.10.10.1", normal).size)
+    }
 }

@@ -161,4 +161,71 @@ class WorkbenchViewModelTest {
         assertEquals("tester", scope.operatorName)
         assertEquals(1, store.listScopeNotes().size)
     }
+
+    @Test
+    fun circuitBreakerTripsAndRecoversCorrectly() {
+        val cb = com.ambry.nhcommander.domain.InterfaceCircuitBreaker(threshold = 2, cooldownMs = 100L)
+        assertEquals(false, cb.isOpen("wlan0"))
+        cb.recordFault("wlan0")
+        assertEquals(false, cb.isOpen("wlan0"))
+        cb.recordFault("wlan0")
+        assertEquals(true, cb.isOpen("wlan0"))
+        cb.recordSuccess("wlan0")
+        assertEquals(false, cb.isOpen("wlan0"))
+    }
+
+    @Test
+    fun uiModeAndTransportFilterMutations() = runTest {
+        val vm = WorkbenchViewModel(
+            liveExecutor = FixtureCommandExecutor(),
+            fixtureExecutor = FixtureCommandExecutor(),
+        )
+        vm.toggleUiMode(com.ambry.nhcommander.model.UiMode.EXPERT)
+        assertEquals(com.ambry.nhcommander.model.UiMode.EXPERT, vm.uiState.value.uiMode)
+
+        vm.setAssetTransportFilter("wifi")
+        assertEquals("wifi", vm.uiState.value.assetTransportFilter)
+
+        vm.toggleOptInLabRf(true)
+        assertEquals(true, vm.uiState.value.optInLabRf)
+    }
+
+    @Test
+    fun newBssidForKnownSsidIsReportedAsDrift() = runTest {
+        val store = com.ambry.nhcommander.data.InMemoryInventoryStore()
+        store.upsertObservations(
+            "wifi",
+            listOf(com.ambry.nhcommander.data.ObservedAssetInput("Guest-Open (aa:aa:aa:aa:aa:aa)", "warn", "x", "x")),
+            null,
+            "2026-12-21T00:00:00Z",
+        )
+        val vm = WorkbenchViewModel(
+            liveExecutor = FixtureCommandExecutor(),
+            fixtureExecutor = FixtureCommandExecutor(),
+            inventoryStore = store,
+        )
+        fun driftAssets() = vm.uiState.value.pipelineResult!!.findings.filter { it.ruleId == "WIFI-BSSID-DRIFT" }.map { it.asset }
+
+        vm.runOneTapFullAssessment()
+        advanceUntilIdle()
+        assertEquals(listOf("wifi:Guest-Open (66:77:88:99:aa:bb)"), driftAssets())
+
+        vm.runOneTapFullAssessment()
+        advanceUntilIdle()
+        assertTrue(driftAssets().isEmpty())
+    }
+
+    @Test
+    fun autoMonitorCycleKeepsCurrentTab() = runTest {
+        val vm = WorkbenchViewModel(
+            liveExecutor = FixtureCommandExecutor(),
+            fixtureExecutor = FixtureCommandExecutor(),
+        )
+        val tabBefore = vm.uiState.value.activeTab
+        vm.startAutoMonitor(cadenceSec = 45)
+        testScheduler.runCurrent()
+        vm.stopAutoMonitor() // before the asserts: a running loop would hang runTest
+        assertNotNull(vm.uiState.value.pipelineResult)
+        assertEquals(tabBefore, vm.uiState.value.activeTab)
+    }
 }

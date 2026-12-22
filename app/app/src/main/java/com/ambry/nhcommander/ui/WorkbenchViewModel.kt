@@ -119,6 +119,48 @@ class WorkbenchViewModel(
         appendLog("[scope] Recorded scope note: ${note.engagementLabel} by ${note.operatorName}")
     }
 
+    fun setAssetTransportFilter(transport: String) {
+        _uiState.update { it.copy(assetTransportFilter = transport) }
+    }
+
+    private var autoMonitorJob: kotlinx.coroutines.Job? = null
+
+    fun startAutoMonitor(cadenceSec: Int = 45) {
+        if (_uiState.value.autoMonitorRunning) return
+        _uiState.update {
+            it.copy(
+                autoMonitorRunning = true,
+                autoStageHeadline = "Auto-Monitor active (cadence: ${cadenceSec}s)",
+                bannerMessage = "1-by-1 Auto-Monitor loop started.",
+            )
+        }
+        appendLog("[auto] Started sequential auto-monitor loop (every ${cadenceSec}s)")
+        autoMonitorJob = viewModelScope.launch {
+            while (_uiState.value.autoMonitorRunning) {
+                val cycle = _uiState.value.autoCycleCount + 1
+                _uiState.update { it.copy(autoCycleCount = cycle, autoStageHeadline = "Cycle #$cycle: Running 1-by-1 checks…") }
+                runOneTapFullAssessment()
+                // Wait for assessment to complete
+                activeJob?.join()
+                _uiState.update { it.copy(autoStageHeadline = "Cycle #$cycle completed. Sleeping ${cadenceSec}s…") }
+                kotlinx.coroutines.delay(cadenceSec * 1000L)
+            }
+        }
+    }
+
+    fun stopAutoMonitor() {
+        autoMonitorJob?.cancel()
+        autoMonitorJob = null
+        _uiState.update {
+            it.copy(
+                autoMonitorRunning = false,
+                autoStageHeadline = "Auto-Monitor stopped",
+                bannerMessage = "Auto-Monitor loop stopped.",
+            )
+        }
+        appendLog("[auto] Stopped auto-monitor loop.")
+    }
+
     fun softResetAdapter(iface: String) {
         viewModelScope.launch {
             val cmd = RfEngine.buildSoftResetCommand(iface) ?: return@launch
@@ -168,6 +210,7 @@ class WorkbenchViewModel(
 
             val savedScopeNotes = inventoryStore.listScopeNotes()
             val savedAssets = inventoryStore.listAssets(diffFirstOnly = _uiState.value.diffFirstOnly)
+            val congestion = Parsers.computeChannelCongestion(initialWifi)
 
             _uiState.update { st ->
                 var updatedAllowlist = st.allowlist
@@ -194,6 +237,7 @@ class WorkbenchViewModel(
                     scopeNotes = savedScopeNotes,
                     inventoryAssets = savedAssets,
                     wifiInventory = if (initialWifi.isNotEmpty()) initialWifi else st.wifiInventory,
+                    channelCongestion = if (congestion.isNotEmpty()) congestion else st.channelCongestion,
                     discoveredDevices = if (initialDevices.isNotEmpty()) initialDevices else st.discoveredDevices,
                     targetInput = chosenTarget,
                     allowlist = updatedAllowlist,
@@ -346,7 +390,17 @@ class WorkbenchViewModel(
                     metadataSummary = "Channel ${it.channel} · ${it.signal} · ${it.securityPosture}",
                 )
             }
-            inventoryStore.upsertObservations("wifi", wifiObs, scopeId, now, markMissing = true)
+            val knownBssids = inventoryStore.listAssets(diffFirstOnly = false)
+                .filter { it.transport == "wifi" }
+                .groupBy({ it.identifier.substringBeforeLast(" (") }, { it.identifier.substringAfterLast("(").removeSuffix(")") })
+                .mapValues { it.value.toSet() }
+            val (savedWifi, _) = inventoryStore.upsertObservations("wifi", wifiObs, scopeId, now, markMissing = true)
+            // listAssets is capped, so only assets the store itself reports as NEW can count as drift.
+            val newWifiIds = savedWifi.filter { it.diffStatus == DiffStatus.NEW }.map { it.identifier }.toSet()
+            liveFindings += Parsers.detectBssidDrift(
+                wifiParsed.filter { "${it.ssid} (${it.bssid})" in newWifiIds },
+                knownBssids,
+            )
 
             // Step 4: BLE peripheral audit
             _uiState.update { it.copy(progressFraction = 0.52f, liveStatusHeadline = "Step 4/6: Bluetooth LE peripheral discovery…") }
@@ -403,21 +457,22 @@ class WorkbenchViewModel(
             }
             inventoryStore.upsertObservations("lan", lanObs, scopeId, now, markMissing = true)
 
-            // Step 6: HTTP security headers check
-            _uiState.update { it.copy(progressFraction = 0.84f, liveStatusHeadline = "Step 6/6: Checking router web admin headers…") }
+            // Step 6: HTTP security headers & web hygiene check
+            _uiState.update { it.copy(progressFraction = 0.84f, liveStatusHeadline = "Step 6/6: Checking router web admin headers & paths…") }
             val webLock = getMutex("web_default")
             val (hdrFindings, hdrOut) = webLock.withLock {
-                val hCmd = CommandSanitizer.buildHttpHeadersAudit(target)
+                val hCmd = CommandSanitizer.buildWebHygieneAudit(target)
                 val hOut = exec.runChroot(hCmd).getOrDefault(emptyList())
-                val hFindings = Parsers.parseHttpSecurityHeaders(target, hOut)
-                Pair(hFindings, hOut)
+                val hHeaders = Parsers.parseHttpSecurityHeaders(target, hOut)
+                val hPaths = Parsers.parseWebPathExposure(target, hOut)
+                Pair(hHeaders + hPaths, hOut)
             }
             liveFindings += hdrFindings
             recordOutcome(
                 "http_headers_audit",
                 if (hdrFindings.isNotEmpty()) "WARNING" else "PASSED",
-                if (hdrFindings.isNotEmpty()) "Web panel on $target missing ${hdrFindings.size} safety header(s)" else "Web header check finished",
-                hdrFindings.joinToString("; ") { it.title }.ifBlank { "No unhardened HTTP headers detected." },
+                if (hdrFindings.isNotEmpty()) "Web admin on $target: ${hdrFindings.size} exposure alert(s)" else "Web header & path check finished",
+                hdrFindings.joinToString("; ") { it.title }.ifBlank { "No unhardened HTTP headers or debug endpoints detected." },
                 hdrOut,
             )
 
@@ -441,6 +496,7 @@ class WorkbenchViewModel(
             )
             val score = AssessmentPipeline.computeSecurityScore(result.findings)
             val updatedAssets = inventoryStore.listAssets(diffFirstOnly = _uiState.value.diffFirstOnly)
+            val congestionUpdated = Parsers.computeChannelCongestion(wifiParsed)
 
             _uiState.update {
                 it.copy(
@@ -448,8 +504,9 @@ class WorkbenchViewModel(
                     progressFraction = 1f,
                     pipelineResult = result,
                     securityScore = score,
+                    channelCongestion = congestionUpdated,
                     inventoryAssets = updatedAssets,
-                    activeTab = WorkbenchTab.REPORTS,
+                    activeTab = if (it.autoMonitorRunning) it.activeTab else WorkbenchTab.REPORTS,
                     wizardStep = WizardStep.REMEDIATION,
                     liveStatusHeadline = "Audit Complete · Score $score/100",
                 )

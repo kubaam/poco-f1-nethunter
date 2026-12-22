@@ -8,19 +8,23 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 APK_PATH="${APK_PATH:-$REPO_ROOT/app/app/build/outputs/apk/debug/app-debug.apk}"
 TEST_APK_PATH="${TEST_APK_PATH:-$REPO_ROOT/app/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk}"
+RELEASE_APK_PATH="${RELEASE_APK_PATH:-$REPO_ROOT/app/app/build/outputs/apk/release/app-release.apk}"
 ARTIFACTS_DIR="${ARTIFACTS_DIR:-$REPO_ROOT/artifacts/device-verification}"
 SERIAL="${ANDROID_SERIAL:-}"
 MOCK_IF_NO_DEVICE=0
+VERIFY_RELEASE=0
 
 while [ $# -gt 0 ]; do
   case "$1" in
     --apk) APK_PATH="$2"; shift 2 ;;
     --test-apk) TEST_APK_PATH="$2"; shift 2 ;;
+    --release-apk) RELEASE_APK_PATH="$2"; shift 2 ;;
+    --release) VERIFY_RELEASE=1; shift ;;
     --artifacts-dir) ARTIFACTS_DIR="$2"; shift 2 ;;
     --serial) SERIAL="$2"; shift 2 ;;
     --mock-if-no-device) MOCK_IF_NO_DEVICE=1; shift ;;
     -h|--help)
-      echo "Usage: $0 [--apk PATH] [--test-apk PATH] [--artifacts-dir DIR] [--serial ID] [--mock-if-no-device]"
+      echo "Usage: $0 [--apk PATH] [--test-apk PATH] [--release] [--release-apk PATH] [--artifacts-dir DIR] [--serial ID] [--mock-if-no-device]"
       exit 0
       ;;
     *) echo "Unknown arg: $1" >&2; exit 2 ;;
@@ -123,6 +127,22 @@ if [ -f "$TEST_APK_PATH" ]; then
   fi
 fi
 
+REL_STATUS="SKIPPED"
+if [ "$VERIFY_RELEASE" -eq 1 ]; then
+  echo "[verify-device] Installing & verifying release APK: $RELEASE_APK_PATH"
+  "${ADB[@]}" uninstall com.ambry.nhcommander.test >/dev/null 2>&1 || true
+  "${ADB[@]}" uninstall com.ambry.nhcommander >/dev/null 2>&1 || true
+  "${ADB[@]}" install -r "$RELEASE_APK_PATH" | tee -a "$ARTIFACTS_DIR/install.txt"
+  FLAGS_LINE="$("${ADB[@]}" shell dumpsys package com.ambry.nhcommander | grep "pkgFlags=" | head -n 1 || true)"
+  if grep "HAS_CODE" <<< "$FLAGS_LINE" >/dev/null && ! grep "DEBUGGABLE" <<< "$FLAGS_LINE" >/dev/null; then
+    REL_STATUS="PASSED (Non-Debuggable)"
+  else
+    REL_STATUS="FAILED ($FLAGS_LINE)"
+  fi
+  "${ADB[@]}" shell input keyevent KEYCODE_WAKEUP >/dev/null 2>&1 || true
+  "${ADB[@]}" shell wm dismiss-keyguard >/dev/null 2>&1 || true
+fi
+
 "${ADB[@]}" shell am start -W -n com.ambry.nhcommander/.MainActivity | tee "$ARTIFACTS_DIR/launch.txt"
 sleep 3
 "${ADB[@]}" shell uiautomator dump /sdcard/nhc_uidump.xml >/dev/null 2>&1 || true
@@ -147,6 +167,7 @@ cat > "$ARTIFACTS_DIR/verification-report.json" <<EOF
   "checks": [
     {"name": "apk_install_and_launch", "provenance": "REAL_HARDWARE", "status": "PASSED"},
     {"name": "instrumentation_tests", "provenance": "$TEST_PROVENANCE", "status": "$TEST_STATUS"},
+    {"name": "release_non_debug_verification", "provenance": "$([ "$VERIFY_RELEASE" -eq 1 ] && echo REAL_HARDWARE || echo SKIPPED)", "status": "$REL_STATUS"},
     {"name": "ui_dump_and_screenshot", "provenance": "REAL_HARDWARE", "status": "$UI_STATUS"},
     {"name": "logcat_capture", "provenance": "REAL_HARDWARE", "status": "CAPTURED"}
   ]
@@ -162,6 +183,7 @@ cat > "$ARTIFACTS_DIR/verification-report.md" <<EOF
 |---|---|---|
 | APK Install & Launch | REAL_HARDWARE | PASSED |
 | Compose Instrumentation Tests | $TEST_PROVENANCE | $TEST_STATUS |
+| Release Non-Debug Verification | $([ "$VERIFY_RELEASE" -eq 1 ] && echo REAL_HARDWARE || echo SKIPPED) | $REL_STATUS |
 | UI Hierarchy Dump & Screenshot | REAL_HARDWARE | $UI_STATUS |
 | Logcat Capture | REAL_HARDWARE | CAPTURED |
 EOF
