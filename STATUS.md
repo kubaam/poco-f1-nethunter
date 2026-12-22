@@ -42,3 +42,10 @@
 - **Boot služba** `/data/adb/service.d/nethunter-boot.sh`: mount chroot + depmod + rfkill unblock + start-services.sh. Vše samo po zapnutí.
 - **Skripty:** `postinstall/{app-config,start-services,kex-setup,boot-service}.sh`.
 - **CHROOT_INSTALLED_TAG=true** v app prefs (bez toho app visela na "checking encrypted /data").
+
+## NH Commander APK + GitHub (2026-12-22)
+- **Repo:** https://github.com/kubaam/poco-f1-nethunter (scripty + app zdroj, binárky gitignored)
+- **APK release:** https://github.com/kubaam/poco-f1-nethunter/releases/tag/v1.0 (NH-Commander.apk)
+- **App:** com.ambry.nhcommander, Kotlin/Compose + libsu. Ověřeno na mobilu: live status (kernel/crypto/wlan0/služby), ťuknutí tlačítka → tmux session útoku. Build: `cd app && gradle assembleDebug` (WSL, Android SDK v ~/android-sdk, gradle 8.7).
+- **KeX:** xstartup opraven (`exec dbus-launch --exit-with-session startxfce4`), VNC :1 / 5901 ověřeno, XFCE desktop jede.
+- **Extra tools:** bloodhound-python, certipy-ad, sliver, gophish, feroxbuster, chisel, ligolo-ng, hashcat, nikto, wpscan, pixiewps, katana, amass, gowitness, crackmapexec, evil-winrm aj.
