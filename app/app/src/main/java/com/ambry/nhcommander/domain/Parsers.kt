@@ -20,6 +20,9 @@ object Parsers {
     /** Path no server should have; a 200 here means the server answers 200 to everything. */
     const val WEB_CANARY_PATH = "/nhc-canary-does-not-exist"
 
+    /** Requires a MAC: Wi-Fi 6 APs also print lines such as "BSS Color: 37" inside a block. */
+    private val BSS_HEADER = Regex("^BSS ([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}")
+
     private data class PortPolicy(
         val title: String,
         val severity: Severity,
@@ -121,7 +124,7 @@ object Parsers {
         for (raw in lines) {
             val l = raw.trim()
             when {
-                l.startsWith("BSS ") -> {
+                BSS_HEADER.containsMatchIn(l) -> {
                     flush()
                     bssid = l.removePrefix("BSS ").substringBefore("(").trim()
                     ssid = ""; channel = "?"; signal = "?"; hasRsn = false; hasWpa = false; hasWep = false

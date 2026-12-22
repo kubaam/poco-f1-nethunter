@@ -58,11 +58,12 @@ object CommandSanitizer {
             "echo '===RFKILL==='; rfkill list 2>&1 || true"
     }
 
+    // bluetoothctl waits forever when bluetoothd is not running, which would block the whole audit.
     fun buildBleAudit(): String {
-        return "if command -v bluetoothctl >/dev/null 2>&1; then " +
-            "echo '===BLE_LIST==='; bluetoothctl devices 2>&1 || true; " +
-            "bluetoothctl --timeout 4 scan on >/dev/null 2>&1 || true; " +
-            "bluetoothctl devices 2>&1 || true; " +
+        return "if command -v bluetoothctl >/dev/null 2>&1 && pgrep -x bluetoothd >/dev/null 2>&1; then " +
+            "echo '===BLE_LIST==='; timeout 5 bluetoothctl devices 2>&1 || true; " +
+            "timeout 8 bluetoothctl --timeout 4 scan on >/dev/null 2>&1 || true; " +
+            "timeout 5 bluetoothctl devices 2>&1 || true; " +
             "else echo 'NO_BTCTL'; fi"
     }
 

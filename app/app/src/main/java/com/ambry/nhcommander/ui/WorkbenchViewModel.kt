@@ -408,7 +408,8 @@ class WorkbenchViewModel(
             val bleDevs = bleLock.withLock {
                 val bleOut = exec.runChroot(CommandSanitizer.buildBleAudit()).getOrDefault(emptyList())
                 val parsed = Parsers.parseBleInventory(bleOut)
-                recordOutcome("ble_audit", "PASSED", "BLE Scanner Active (${parsed.size} found)", parsed.take(3).joinToString { it.label }.ifBlank { "No BLE devices nearby" }, bleOut)
+                val (outcome, _) = translateCheckOutcome("ble_audit", bleOut, target)
+                recordOutcome("ble_audit", outcome.status, outcome.headline, outcome.plainSummary, bleOut)
                 parsed
             }
             if (bleDevs.isNotEmpty()) {
@@ -638,10 +639,11 @@ class WorkbenchViewModel(
             }
             "ble_audit" -> {
                 val devs = Parsers.parseBleInventory(lines)
-                val headline = if (lines.any { it.contains("NO_BTCTL") }) "BLE Stack: Android Native (BlueZ CLI absent)"
+                val unavailable = lines.any { it.trim() == "NO_BTCTL" }
+                val headline = if (unavailable) "BLE not scanned (BlueZ is not running in the chroot)"
                 else "BLE Peripheral Audit: ${devs.size} device(s) found"
-                val summary = devs.take(4).joinToString(", ") { "${it.label} (${it.mac})" }.ifBlank { "No nearby BLE devices" }
-                CheckOutcome("PASSED", headline, summary, lines, ts) to emptyList()
+                val summary = devs.take(4).joinToString(", ") { "${it.label} (${it.mac})" }.ifBlank { if (unavailable) "Android owns the Bluetooth radio." else "No nearby BLE devices" }
+                CheckOutcome(if (unavailable) "INFO" else "PASSED", headline, summary, lines, ts) to emptyList()
             }
             "storage_gpt_audit" -> {
                 val line = lines.firstOrNull { it.contains("/data") || it.contains("/") } ?: lines.firstOrNull().orEmpty()

@@ -239,4 +239,28 @@ class ParsersAndPipelineTest {
         val normal = listOf("PATH_STATUS 404 ${Parsers.WEB_CANARY_PATH}", "PATH_STATUS 200 /.env")
         assertEquals(1, Parsers.parseWebPathExposure("10.10.10.1", normal).size)
     }
+
+    @Test
+    fun bleAuditNeverWaitsForAMissingBluetoothDaemon() {
+        val cmd = com.ambry.nhcommander.domain.CommandSanitizer.buildBleAudit()
+        assertTrue(cmd.contains("pgrep -x bluetoothd"))
+        val calls = Regex("(timeout \\d+ )?bluetoothctl (devices|--timeout)").findAll(cmd).toList()
+        assertEquals(3, calls.size)
+        assertTrue(calls.all { it.groupValues[1].isNotEmpty() })
+    }
+
+    @Test
+    fun bssColorLineDoesNotStartANewNetwork() {
+        val nets = Parsers.parseWirelessInventory(
+            listOf(
+                "BSS 00:11:22:33:44:55(on wlan0)",
+                "\tcapability: ESS Privacy (0x0511)",
+                "\tBSS Color: 37",
+                "\tRSN:\t * Version: 1",
+                "\t\t * Pairwise ciphers: CCMP",
+            )
+        )
+        assertEquals(listOf("00:11:22:33:44:55"), nets.map { it.bssid })
+        assertEquals("WPA2 (CCMP Protected)", nets[0].securityPosture)
+    }
 }
