@@ -41,4 +41,28 @@ object CommandSanitizer {
         return "echo '---RESOLV---'; cat /etc/resolv.conf 2>/dev/null || true; " +
             "echo '---LOOKUP---'; getent hosts example.com 2>&1 || dig +time=2 +tries=1 example.com +short 2>&1 || true"
     }
+
+    fun buildRfSelftest(): String {
+        return "echo '===RF_DEV==='; iw dev 2>&1 || true; " +
+            "echo '===RF_LIST==='; iw list 2>&1 | head -n 50 || true; " +
+            "echo '===RF_REG==='; iw reg get 2>&1 || true; " +
+            "echo '===RFKILL==='; rfkill list 2>&1 || true"
+    }
+
+    fun buildBleAudit(): String {
+        return "if command -v bluetoothctl >/dev/null 2>&1; then " +
+            "echo '===BLE_LIST==='; bluetoothctl devices 2>&1 || true; " +
+            "bluetoothctl --timeout 4 scan on >/dev/null 2>&1 || true; " +
+            "bluetoothctl devices 2>&1 || true; " +
+            "else echo 'NO_BTCTL'; fi"
+    }
+
+    fun buildLabRfCheck(iface: String, optIn: Boolean): String {
+        val clean = sanitizeInterface(iface) ?: "wlan0"
+        return if (!optIn) {
+            "echo 'OPT_IN_REQUIRED: Active lab RF verification disabled (toggle Opt-In Lab RF in UI)'"
+        } else {
+            "iw dev ${shq(clean)} link 2>&1 || true; echo '---SIGNAL---'; iw dev ${shq(clean)} station dump 2>&1 || true"
+        }
+    }
 }

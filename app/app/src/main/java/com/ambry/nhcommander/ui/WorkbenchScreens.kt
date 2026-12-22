@@ -64,12 +64,18 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.ambry.nhcommander.model.AuditDecision
+import com.ambry.nhcommander.model.DiffStatus
 import com.ambry.nhcommander.model.DiscoveredDevice
 import com.ambry.nhcommander.model.ExportFormat
 import com.ambry.nhcommander.model.Finding
 import com.ambry.nhcommander.model.GuidedCheck
+import com.ambry.nhcommander.model.NormalizedAsset
 import com.ambry.nhcommander.model.QuickTargetChip
+import com.ambry.nhcommander.model.RfAdapterCapability
+import com.ambry.nhcommander.model.ScopeNote
 import com.ambry.nhcommander.model.Severity
+import com.ambry.nhcommander.model.UiMode
+import com.ambry.nhcommander.model.WizardStep
 import com.ambry.nhcommander.model.WorkbenchTab
 import com.ambry.nhcommander.model.WorkbenchUiState
 import com.ambry.nhcommander.ui.theme.NhAmber
@@ -88,12 +94,20 @@ fun WorkbenchApp(viewModel: WorkbenchViewModel) {
         state = state,
         onSelectTab = viewModel::selectTab,
         onSelectCategory = viewModel::setCheckCategoryFilter,
+        onToggleUiMode = viewModel::toggleUiMode,
+        onSetWizardStep = viewModel::setWizardStep,
+        onToggleDiffFirst = viewModel::toggleDiffFirstOnly,
+        onToggleOptInLabRf = viewModel::toggleOptInLabRf,
         onToggleDryRun = viewModel::toggleDryRun,
         onToggleDemoFixture = viewModel::toggleDemoFixtureMode,
         onRefresh = viewModel::refreshAll,
         onSelectQuickTarget = viewModel::selectQuickTarget,
         onSelectDiscoveredDevice = viewModel::selectDiscoveredDevice,
         onToggleCustomTargetDialog = viewModel::toggleCustomTargetDialog,
+        onToggleScopeDialog = viewModel::toggleScopeDialog,
+        onSelectScopeNote = viewModel::selectScopeNote,
+        onCreateScopeNote = viewModel::createScopeNote,
+        onSoftReset = viewModel::softResetAdapter,
         onAddAllowlist = viewModel::addAllowlistTarget,
         onRunOneTapFull = viewModel::runOneTapFullAssessment,
         onRunCheck = viewModel::executeGuidedCheck,
@@ -115,12 +129,20 @@ fun WorkbenchScaffold(
     state: WorkbenchUiState,
     onSelectTab: (WorkbenchTab) -> Unit,
     onSelectCategory: (String) -> Unit,
+    onToggleUiMode: (UiMode) -> Unit,
+    onSetWizardStep: (WizardStep) -> Unit,
+    onToggleDiffFirst: (Boolean) -> Unit,
+    onToggleOptInLabRf: (Boolean) -> Unit,
     onToggleDryRun: (Boolean) -> Unit,
     onToggleDemoFixture: (Boolean) -> Unit,
     onRefresh: () -> Unit,
     onSelectQuickTarget: (QuickTargetChip) -> Unit,
     onSelectDiscoveredDevice: (DiscoveredDevice) -> Unit,
     onToggleCustomTargetDialog: (Boolean) -> Unit,
+    onToggleScopeDialog: (Boolean) -> Unit,
+    onSelectScopeNote: (String?) -> Unit,
+    onCreateScopeNote: (String, String, String) -> Unit,
+    onSoftReset: (String) -> Unit,
     onAddAllowlist: (String, String) -> Unit,
     onRunOneTapFull: () -> Unit,
     onRunCheck: (GuidedCheck, Boolean?) -> Unit,
@@ -145,12 +167,32 @@ fun WorkbenchScaffold(
                 ),
                 title = {
                     Column {
-                        Text(
-                            "NH Commander",
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 18.sp,
-                            modifier = Modifier.testTag("app_title"),
-                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                "NH Commander",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 17.sp,
+                                modifier = Modifier.testTag("app_title"),
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(if (state.uiMode == UiMode.BEGINNER) cs.primaryContainer else cs.tertiaryContainer)
+                                    .clickable {
+                                        onToggleUiMode(if (state.uiMode == UiMode.BEGINNER) UiMode.EXPERT else UiMode.BEGINNER)
+                                    }
+                                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                            ) {
+                                Text(
+                                    "${state.uiMode.label} Mode",
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (state.uiMode == UiMode.BEGINNER) cs.onPrimaryContainer else cs.onTertiaryContainer,
+                                    modifier = Modifier.testTag("btn_toggle_ui_mode"),
+                                )
+                            }
+                        }
                         Text(
                             state.liveStatusHeadline,
                             color = cs.primary,
@@ -206,6 +248,14 @@ fun WorkbenchScaffold(
                 state = state,
                 onToggleDryRun = onToggleDryRun,
                 onToggleDemoFixture = onToggleDemoFixture,
+                onToggleUiMode = onToggleUiMode,
+                onToggleOptInLabRf = onToggleOptInLabRf,
+            )
+
+            // 5-Step Wizard Progress Bar
+            WizardBar(
+                activeStep = state.wizardStep,
+                onSelectStep = onSetWizardStep,
             )
 
             if (state.busy && state.progressFraction > 0f) {
@@ -237,7 +287,10 @@ fun WorkbenchScaffold(
                         onSelectDiscoveredDevice = onSelectDiscoveredDevice,
                         onRunOneTapFull = onRunOneTapFull,
                         onRunCheck = onRunCheck,
+                        onSoftReset = onSoftReset,
                         onOpenCustomDialog = { onToggleCustomTargetDialog(true) },
+                        onOpenScopeDialog = { onToggleScopeDialog(true) },
+                        onToggleDiffFirst = onToggleDiffFirst,
                         onOpenChecksTab = { onSelectTab(WorkbenchTab.CHECKS) },
                     )
                     WorkbenchTab.CHECKS -> EasyChecksTab(
@@ -269,6 +322,13 @@ fun WorkbenchScaffold(
                 }
             }
         }
+    }
+
+    if (state.showScopeDialog) {
+        ScopeNoteDialog(
+            onDismiss = { onToggleScopeDialog(false) },
+            onCreate = onCreateScopeNote,
+        )
     }
 
     if (state.showCustomTargetDialog) {
@@ -305,37 +365,103 @@ private fun EasyControlBar(
     state: WorkbenchUiState,
     onToggleDryRun: (Boolean) -> Unit,
     onToggleDemoFixture: (Boolean) -> Unit,
+    onToggleUiMode: (UiMode) -> Unit,
+    onToggleOptInLabRf: (Boolean) -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
     ElevatedCard(modifier = Modifier.fillMaxWidth()) {
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 12.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    if (state.dryRunMode) "Preview Only" else "Live Mode",
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = if (state.dryRunMode) NhAmber else NhGreen,
-                )
-                Spacer(Modifier.width(6.dp))
-                Switch(
-                    checked = state.dryRunMode,
-                    onCheckedChange = onToggleDryRun,
-                    modifier = Modifier.testTag("switch_dry_run"),
-                )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        if (state.dryRunMode) "Preview Only" else "Live Mode",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (state.dryRunMode) NhAmber else NhGreen,
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Switch(
+                        checked = state.dryRunMode,
+                        onCheckedChange = onToggleDryRun,
+                        modifier = Modifier.testTag("switch_dry_run"),
+                    )
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Demo Mode", fontSize = 11.5.sp, color = cs.onSurfaceVariant)
+                    Spacer(Modifier.width(6.dp))
+                    Switch(
+                        checked = state.demoFixtureMode,
+                        onCheckedChange = onToggleDemoFixture,
+                        modifier = Modifier.testTag("switch_demo_fixture"),
+                    )
+                }
             }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Demo Mode", fontSize = 11.5.sp, color = cs.onSurfaceVariant)
-                Spacer(Modifier.width(6.dp))
-                Switch(
-                    checked = state.demoFixtureMode,
-                    onCheckedChange = onToggleDemoFixture,
-                    modifier = Modifier.testTag("switch_demo_fixture"),
+            if (state.uiMode == UiMode.EXPERT) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text("Opt-In Lab RF Active Probes", fontSize = 11.5.sp, color = cs.onSurfaceVariant)
+                    Switch(
+                        checked = state.optInLabRf,
+                        onCheckedChange = onToggleOptInLabRf,
+                        modifier = Modifier.testTag("switch_opt_in_rf"),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun WizardBar(
+    activeStep: WizardStep,
+    onSelectStep: (WizardStep) -> Unit,
+) {
+    val cs = MaterialTheme.colorScheme
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        WizardStep.entries.forEach { step ->
+            val isCurrent = activeStep == step
+            val isPassed = activeStep.stepNumber > step.stepNumber
+            val bg = when {
+                isCurrent -> cs.primary
+                isPassed -> cs.primaryContainer
+                else -> cs.surfaceVariant
+            }
+            val textColor = when {
+                isCurrent -> cs.onPrimary
+                isPassed -> cs.onPrimaryContainer
+                else -> cs.onSurfaceVariant
+            }
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(bg)
+                    .clickable { onSelectStep(step) }
+                    .padding(horizontal = 9.dp, vertical = 4.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    "${step.stepNumber}.${step.label}",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = textColor,
+                    fontFamily = MONO,
                 )
             }
         }
@@ -351,7 +477,10 @@ private fun EasyReadinessTab(
     onSelectDiscoveredDevice: (DiscoveredDevice) -> Unit,
     onRunOneTapFull: () -> Unit,
     onRunCheck: (GuidedCheck, Boolean?) -> Unit,
+    onSoftReset: (String) -> Unit,
     onOpenCustomDialog: () -> Unit,
+    onOpenScopeDialog: () -> Unit,
+    onToggleDiffFirst: (Boolean) -> Unit,
     onOpenChecksTab: () -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
@@ -430,7 +559,7 @@ private fun EasyReadinessTab(
                     OutlinedButton(
                         onClick = onOpenChecksTab,
                         modifier = Modifier.weight(1f),
-                    ) { Text("All 11 Checks", fontSize = 12.sp) }
+                    ) { Text("All 14 Checks", fontSize = 12.sp) }
                 }
             }
         }
@@ -466,6 +595,101 @@ private fun EasyReadinessTab(
             }
         }
 
+        // RF, Antennas & Regulatory Domain Card
+        ElevatedCard(modifier = Modifier.fillMaxWidth().testTag("rf_antenna_card")) {
+            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text("RF, Antennas & Regulatory Domain", fontWeight = FontWeight.Bold, fontSize = 14.5.sp)
+                    StatusChip("RegDom: ${r.regulatoryDomain}", cs.primary)
+                }
+                if (r.rfAdapters.isEmpty()) {
+                    Text("No active RF adapters probed yet. Tap Refresh to detect.", fontSize = 12.sp, color = cs.onSurfaceVariant)
+                } else {
+                    r.rfAdapters.forEach { a ->
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(cs.surfaceVariant)
+                                .padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(3.dp),
+                        ) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                Text("${a.interfaceName} (${a.phy})", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                StatusChip(a.driver, NhGreen)
+                            }
+                            Text(
+                                "Bands: ${a.bandsGhz.joinToString("/")} GHz · Bus: ${a.busType} · Monitor: ${if (a.monitorSupported) (if (a.monitorActive) "ACTIVE" else "SUPPORTED") else "UNSUPPORTED"}",
+                                fontSize = 11.sp,
+                                fontFamily = MONO,
+                                color = cs.onSurface,
+                            )
+                            Text(a.injectionStatus, fontSize = 10.5.sp, color = cs.onSurfaceVariant)
+                            a.remediation?.let { Text("Fix: $it", fontSize = 11.sp, color = NhAmber) }
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                                OutlinedButton(onClick = { onSoftReset(a.interfaceName) }, modifier = Modifier.height(30.dp)) {
+                                    Text("Soft-Reset Radio", fontSize = 11.sp)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Scope Note & Diff-First Inventory Card (SQLite WAL)
+        ElevatedCard(modifier = Modifier.fillMaxWidth().testTag("scope_inventory_card")) {
+            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Scope & Diff Inventory", fontWeight = FontWeight.Bold, fontSize = 14.5.sp)
+                        val scopeText = if (state.selectedScopeNoteId != null) "VERIFIED_SCOPE_NOTE (${state.selectedScopeNoteId})"
+                        else "WARN_UNVERIFIED_SCOPE (running without scope attestation)"
+                        Text(scopeText, fontSize = 10.5.sp, color = if (state.selectedScopeNoteId != null) NhGreen else NhAmber, fontWeight = FontWeight.SemiBold)
+                    }
+                    TextButton(onClick = onOpenScopeDialog) { Text("+ Scope Note", fontSize = 12.sp) }
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text("Baseline Assets (${state.inventoryAssets.size})", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("New/Drifted only", fontSize = 11.sp, color = cs.onSurfaceVariant)
+                        Spacer(Modifier.width(4.dp))
+                        Switch(
+                            checked = state.diffFirstOnly,
+                            onCheckedChange = onToggleDiffFirst,
+                            modifier = Modifier.testTag("switch_diff_first"),
+                        )
+                    }
+                }
+                if (state.inventoryAssets.isNotEmpty()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        state.inventoryAssets.take(6).forEach { asset ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(cs.surfaceVariant)
+                                    .padding(horizontal = 8.dp, vertical = 5.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(asset.identifier, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text("Hash: ${asset.evidenceSha256.take(12)}… · ${asset.metadataSummary}", fontSize = 10.sp, fontFamily = MONO, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                                StatusChip(asset.diffStatus.label.uppercase(), when (asset.diffStatus) {
+                                    DiffStatus.NEW -> NhBlue
+                                    DiffStatus.DRIFTED -> NhAmber
+                                    DiffStatus.MISSING -> NhRed
+                                    DiffStatus.UNCHANGED -> NhGreen
+                                })
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         // Nearby Wi-Fi Networks (Real Live SSIDs)
         if (state.wifiInventory.isNotEmpty()) {
             ElevatedCard(modifier = Modifier.fillMaxWidth().testTag("home_wifi_card")) {
@@ -490,7 +714,8 @@ private fun EasyReadinessTab(
                         ) {
                             Column(Modifier.weight(1f)) {
                                 Text(net.ssid, fontWeight = FontWeight.SemiBold, fontSize = 12.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text("Ch ${net.channel} · ${net.signal}", fontFamily = MONO, fontSize = 10.5.sp, color = cs.onSurfaceVariant)
+                                val ciphers = if (net.ciphers.isNotEmpty()) " · " + net.ciphers.joinToString("/") else ""
+                                Text("Ch ${net.channel} · ${net.signal}$ciphers", fontFamily = MONO, fontSize = 10.5.sp, color = cs.onSurfaceVariant)
                             }
                             StatusChip(net.securityPosture, if (net.legacyRisk) NhAmber else NhGreen)
                         }
@@ -663,6 +888,10 @@ private fun EasyChecksTab(
                                 )
                             }
                         }
+                    }
+
+                    if (state.uiMode == UiMode.EXPERT) {
+                        Text("Command: ${check.commandPreview}", fontFamily = MONO, fontSize = 10.sp, color = cs.secondary)
                     }
 
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -894,6 +1123,7 @@ private fun EasyReportsTab(
                             )
                         }
                     }
+
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(
                             onClick = {
@@ -1058,6 +1288,52 @@ private fun CustomTargetDialog(
                 onClick = { onAdd(ip, label) },
                 modifier = Modifier.testTag("btn_add_allowlist"),
             ) { Text("Allowlist Target") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        },
+    )
+}
+
+@Composable
+private fun ScopeNoteDialog(
+    onDismiss: () -> Unit,
+    onCreate: (String, String, String) -> Unit,
+) {
+    var op by remember { mutableStateOf("operator") }
+    var eng by remember { mutableStateOf("lab-audit") }
+    var targets by remember { mutableStateOf("10.10.10.0/24") }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Record Authorization Scope Note") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Attest legal authorization for audit targets (persisted to SQLite WAL):", fontSize = 12.sp)
+                OutlinedTextField(
+                    value = op,
+                    onValueChange = { op = it },
+                    label = { Text("Operator Name") },
+                    singleLine = true,
+                )
+                OutlinedTextField(
+                    value = eng,
+                    onValueChange = { eng = it },
+                    label = { Text("Engagement / Lab Label") },
+                    singleLine = true,
+                )
+                OutlinedTextField(
+                    value = targets,
+                    onValueChange = { targets = it },
+                    label = { Text("Authorized Scope (CIDR / SSIDs)") },
+                    singleLine = true,
+                )
+            }
+        },
+        confirmButton = {
+            Button(onClick = { onCreate(op, eng, targets) }) {
+                Text("Save Scope Note")
+            }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) { Text("Cancel") }

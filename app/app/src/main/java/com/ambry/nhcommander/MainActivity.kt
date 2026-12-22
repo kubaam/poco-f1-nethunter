@@ -7,6 +7,7 @@ import androidx.activity.viewModels
 import androidx.compose.runtime.LaunchedEffect
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
+import com.ambry.nhcommander.data.StudioDatabaseHelper
 import com.ambry.nhcommander.ui.WorkbenchApp
 import com.ambry.nhcommander.ui.WorkbenchViewModel
 import com.ambry.nhcommander.ui.theme.NHTheme
@@ -29,8 +30,12 @@ class MainActivity : ComponentActivity() {
         object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T {
-                // Live app starts with dryRun = false so checks run for real with one tap!
-                return WorkbenchViewModel(initialDryRun = false) as T
+                // Production instance backed by SQLite WAL storage and live LibsuExecutor
+                val store = StudioDatabaseHelper(applicationContext)
+                return WorkbenchViewModel(
+                    inventoryStore = store,
+                    initialDryRun = false,
+                ) as T
             }
         }
     }

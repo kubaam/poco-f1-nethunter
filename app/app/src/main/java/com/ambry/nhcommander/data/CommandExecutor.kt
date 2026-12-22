@@ -56,6 +56,7 @@ class LibsuCommandExecutor : CommandExecutor {
             echo "GPT=$([ -b /dev/block/by-name/userdata ] || [ -b /dev/block/sda1 ] && echo ok || echo no)"
             echo "SSH=$(grep -iE '^PasswordAuthentication' /data/local/nhsystem/kali-arm64/etc/ssh/sshd_config 2>/dev/null | awk '{print $2}' | head -n 1)"
             echo "ADP=$(iw dev 2>/dev/null | awk '/Interface/{print $2}' | grep -vE '^(wlan0|wlan1|ap0|p2p)' | head -n 1)"
+            echo "DRV=$(basename $(readlink -f /sys/class/net/wlan0/device/driver 2>/dev/null) 2>/dev/null || echo icnss)"
             echo "SVC_apache2=$(pgrep -x apache2 >/dev/null 2>&1 && echo 1 || echo 0)"
             echo "SVC_postgresql=$(pgrep -x postgres >/dev/null 2>&1 && echo 1 || echo 0)"
             echo "SVC_ssh=$(pgrep -x sshd >/dev/null 2>&1 && echo 1 || echo 0)"
@@ -63,6 +64,17 @@ class LibsuCommandExecutor : CommandExecutor {
             echo "SVC_bluetooth=$(pgrep -x bluetoothd >/dev/null 2>&1 && echo 1 || echo 0)"
             echo "SVC_dbus=$(pgrep -x dbus-daemon >/dev/null 2>&1 && echo 1 || echo 0)"
             echo "SVC_nh-panel=$(pgrep -f nh-panel >/dev/null 2>&1 && echo 1 || echo 0)"
+            echo "---IW_DEV---"
+            iw dev 2>/dev/null || true
+            echo "---IW_LIST---"
+            iw list 2>/dev/null | grep -E 'Wiphy|Band |MHz|HT|VHT|HE|monitor|Supported interface modes|Supported TX frame' | head -n 45 || true
+            echo "---IW_REG---"
+            iw reg get 2>/dev/null | head -n 10 || true
+            echo "---RFKILL---"
+            rfkill list 2>/dev/null || true
+            echo "---BT_DUMP---"
+            dumpsys bluetooth_manager 2>/dev/null | head -n 10 || true
+            echo "---LISTENERS---"
             ss -tuln 2>/dev/null | tail -n +2 | head -n 20 | sed 's/^/LST=/'
         """.trimIndent()
 
@@ -70,20 +82,43 @@ class LibsuCommandExecutor : CommandExecutor {
         val kv = mutableMapOf<String, String>()
         val services = linkedMapOf<String, Boolean>()
         val listeners = mutableListOf<String>()
+        val iwDevLines = mutableListOf<String>()
+        val iwListLines = mutableListOf<String>()
+        val iwRegLines = mutableListOf<String>()
+        val rfkillLines = mutableListOf<String>()
+        val btDumpLines = mutableListOf<String>()
+        var section = "KV"
+
         for (raw in lines) {
-            when {
-                raw.startsWith("SVC_") -> {
-                    val rest = raw.removePrefix("SVC_")
-                    val eq = rest.indexOf('=')
-                    if (eq > 0) services[rest.substring(0, eq)] = rest.substring(eq + 1).trim() == "1"
-                }
-                raw.startsWith("LST=") -> {
-                    val l = raw.removePrefix("LST=").trim()
-                    if (l.isNotEmpty()) listeners += l
+            when (raw) {
+                "---IW_DEV---" -> { section = "IW_DEV"; continue }
+                "---IW_LIST---" -> { section = "IW_LIST"; continue }
+                "---IW_REG---" -> { section = "IW_REG"; continue }
+                "---RFKILL---" -> { section = "RFKILL"; continue }
+                "---BT_DUMP---" -> { section = "BT_DUMP"; continue }
+                "---LISTENERS---" -> { section = "LISTENERS"; continue }
+            }
+            when (section) {
+                "IW_DEV" -> iwDevLines += raw
+                "IW_LIST" -> iwListLines += raw
+                "IW_REG" -> iwRegLines += raw
+                "RFKILL" -> rfkillLines += raw
+                "BT_DUMP" -> btDumpLines += raw
+                "LISTENERS" -> {
+                    if (raw.startsWith("LST=")) {
+                        val l = raw.removePrefix("LST=").trim()
+                        if (l.isNotEmpty()) listeners += l
+                    }
                 }
                 else -> {
-                    val eq = raw.indexOf('=')
-                    if (eq > 0) kv[raw.substring(0, eq)] = raw.substring(eq + 1).trim()
+                    if (raw.startsWith("SVC_")) {
+                        val rest = raw.removePrefix("SVC_")
+                        val eq = rest.indexOf('=')
+                        if (eq > 0) services[rest.substring(0, eq)] = rest.substring(eq + 1).trim() == "1"
+                    } else {
+                        val eq = raw.indexOf('=')
+                        if (eq > 0) kv[raw.substring(0, eq)] = raw.substring(eq + 1).trim()
+                    }
                 }
             }
         }
@@ -95,6 +130,18 @@ class LibsuCommandExecutor : CommandExecutor {
         val subnet = if (wlanIp.contains("/")) {
             wlanIp.substringBefore("/").substringBeforeLast(".") + ".0/" + wlanIp.substringAfter("/")
         } else null
+
+        val wlanDriver = kv["DRV"].orEmpty().ifBlank { "icnss" }
+        val regDom = com.ambry.nhcommander.domain.RfEngine.parseRegDomain(iwRegLines)
+        val btSummary = btDumpLines.joinToString("\n").ifBlank { "Bluetooth enabled" }
+        val rfAdapters = com.ambry.nhcommander.domain.RfEngine.buildRfAdapters(
+            iwDevLines = iwDevLines,
+            iwListLines = iwListLines,
+            regDomLines = iwRegLines,
+            rfkillLines = rfkillLines,
+            wlanDriver = wlanDriver,
+            bluetoothSummary = btSummary,
+        )
 
         DeviceReadiness(
             kernel = kv["KRN"].orEmpty().ifBlank { System.getProperty("os.version") ?: "unknown" },
@@ -109,6 +156,9 @@ class LibsuCommandExecutor : CommandExecutor {
             chrootPresent = kv["CHR"] == "yes",
             gptHealthy = kv["GPT"] == "ok",
             sshPasswordAuth = kv["SSH"].orEmpty().ifBlank { "unknown" },
+            regulatoryDomain = regDom,
+            bluetoothSummary = btSummary,
+            rfAdapters = rfAdapters,
             services = services,
             listeningPorts = listeners,
             provenance = Provenance.HARDWARE,

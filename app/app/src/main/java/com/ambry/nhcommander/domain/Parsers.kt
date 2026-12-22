@@ -84,13 +84,19 @@ object Parsers {
         var hasRsn = false
         var hasWpa = false
         var hasWep = false
+        val ciphers = mutableListOf<String>()
+        val akms = mutableListOf<String>()
+        var pmfStatus = "unknown"
+        var wps = false
 
         fun flush() {
             val b = bssid ?: return
             val posture = when {
-                hasRsn -> "WPA2/WPA3 (Protected)"
+                hasRsn && akms.contains("SAE") && akms.contains("PSK") -> "WPA2/WPA3 (Transition Mode)"
+                hasRsn && akms.contains("SAE") -> "WPA3 (SAE Protected)"
+                hasRsn -> "WPA2 (CCMP Protected)"
                 hasWpa -> "WPA1 (Outdated)"
-                hasWep -> "WEP (Weak)"
+                hasWep -> "WEP (Broken)"
                 else -> "Open (No Password)"
             }
             out += WirelessNetworkSummary(
@@ -99,7 +105,11 @@ object Parsers {
                 channel = channel,
                 signal = signal,
                 securityPosture = posture,
-                legacyRisk = hasWpa || hasWep || (!hasRsn && !hasWpa && !hasWep),
+                legacyRisk = hasWpa || hasWep || (!hasRsn && !hasWpa && !hasWep) || ciphers.contains("TKIP") || wps,
+                ciphers = ciphers.distinct(),
+                akms = akms.distinct(),
+                pmfStatus = pmfStatus,
+                wpsEnabled = wps,
             )
         }
 
@@ -110,6 +120,7 @@ object Parsers {
                     flush()
                     bssid = l.removePrefix("BSS ").substringBefore("(").trim()
                     ssid = ""; channel = "?"; signal = "?"; hasRsn = false; hasWpa = false; hasWep = false
+                    ciphers.clear(); akms.clear(); pmfStatus = "unknown"; wps = false
                 }
                 l.startsWith("SSID:") -> ssid = l.removePrefix("SSID:").trim()
                 l.startsWith("signal:") -> signal = l.removePrefix("signal:").trim()
@@ -118,32 +129,141 @@ object Parsers {
                 l.contains("Privacy") && !hasRsn && !hasWpa -> hasWep = true
                 l.startsWith("DS Parameter set: channel") -> channel = l.substringAfter("channel").trim()
                 l.startsWith("* primary channel:") -> channel = l.substringAfter("channel:").trim()
+                l.contains("Pairwise ciphers:") || l.contains("Group cipher:") -> {
+                    for (c in listOf("CCMP", "GCMP", "TKIP", "WEP")) {
+                        if (l.contains(c) && c !in ciphers) ciphers += c
+                    }
+                }
+                l.contains("Authentication suites:") -> {
+                    for (a in listOf("SAE", "PSK", "802.1X")) {
+                        if (l.contains(a) && a !in akms) akms += a
+                    }
+                }
+                l.contains("MFP-required") -> pmfStatus = "required"
+                l.contains("MFP-capable") && pmfStatus != "required" -> pmfStatus = "capable"
+                l.startsWith("WPS:") -> wps = true
             }
         }
         flush()
         return out.distinctBy { it.bssid }
     }
 
-    fun parseWifiFindings(networks: List<WirelessNetworkSummary>): List<Finding> =
-        networks.filter { it.legacyRisk }.map { net ->
-            val ruleId = if (net.securityPosture.startsWith("Open")) "WIFI-OPEN-NETWORK" else "WIFI-LEGACY-CIPHER"
-            val sev = if (net.securityPosture.startsWith("Open")) Severity.MEDIUM else Severity.LOW
-            Finding(
-                fingerprint = AssessmentPipeline.fingerprint(ruleId, net.bssid),
-                ruleId = ruleId,
-                title = "Nearby Wi-Fi '${net.ssid}' uses ${net.securityPosture}",
-                severity = sev,
-                category = "Wi-Fi Posture",
-                asset = "wifi:${net.ssid} (${net.bssid})",
-                evidence = "channel=${net.channel} signal=${net.signal} security=${net.securityPosture}",
-                whatItChecks = "Passively checks nearby Wi-Fi security advertisements (WPA2/WPA3 vs Open/WEP/WPA1).",
-                riskContext = "Open or legacy-encrypted Wi-Fi does not protect traffic from nearby listeners.",
-                remediation = "Avoid sending sensitive logins over open Wi-Fi, or upgrade your router to WPA2/WPA3.",
-                safeRollback = "Read-only passive scan; nothing changed.",
-                sourceTool = "iw-passive",
-                confidence = 0.92,
-            )
+    fun parseBleInventory(lines: List<String>): List<DiscoveredDevice> {
+        val out = mutableListOf<DiscoveredDevice>()
+        for (raw in lines) {
+            val l = raw.trim()
+            if (l.startsWith("Device ")) {
+                val parts = l.removePrefix("Device ").split(Regex("\\s+"), limit = 2)
+                val mac = parts.firstOrNull().orEmpty()
+                val name = parts.getOrNull(1).orEmpty().ifBlank { "BLE Peripheral" }
+                if (mac.contains(":")) {
+                    out += DiscoveredDevice(ip = mac, mac = mac, label = name, state = "BLE Advertised")
+                }
+            }
         }
+        return out.distinctBy { it.mac }
+    }
+
+    fun parseWifiFindings(networks: List<WirelessNetworkSummary>): List<Finding> {
+        val findings = mutableListOf<Finding>()
+        for (net in networks) {
+            if (!net.legacyRisk) continue
+            val asset = "wifi:${net.ssid} (${net.bssid})"
+            when {
+                net.securityPosture.startsWith("Open") -> {
+                    findings += Finding(
+                        fingerprint = AssessmentPipeline.fingerprint("WIFI-OPEN-NETWORK", net.bssid),
+                        ruleId = "WIFI-OPEN-NETWORK",
+                        title = "Nearby Wi-Fi '${net.ssid}' is completely unencrypted",
+                        severity = Severity.HIGH,
+                        category = "Wi-Fi Posture",
+                        asset = asset,
+                        evidence = "bssid=${net.bssid} channel=${net.channel} signal=${net.signal} (Open)",
+                        whatItChecks = "Checks 802.11 beacon/probe RSN element for encryption.",
+                        riskContext = "Traffic on open Wi-Fi can be monitored by adjacent radios.",
+                        remediation = "Avoid transmitting credentials or connect via trusted VPN.",
+                        safeRollback = "Passive scan; no action taken.",
+                        sourceTool = "iw-passive",
+                        confidence = 0.95,
+                        cvssScore = 7.4,
+                    )
+                }
+                net.ciphers.contains("TKIP") -> {
+                    findings += Finding(
+                        fingerprint = AssessmentPipeline.fingerprint("WIFI-TKIP-CIPHER", net.bssid),
+                        ruleId = "WIFI-TKIP-CIPHER",
+                        title = "Wi-Fi '${net.ssid}' permits deprecated TKIP cipher",
+                        severity = Severity.MEDIUM,
+                        category = "Wi-Fi Posture",
+                        asset = asset,
+                        evidence = "ciphers=${net.ciphers.joinToString()} (TKIP enabled)",
+                        whatItChecks = "Inspects RSN pairwise and group cipher suites.",
+                        riskContext = "TKIP is vulnerable to cryptographic packet injection and downgrade.",
+                        remediation = "Configure router to AES/CCMP-only (disable TKIP).",
+                        safeRollback = "Re-enable WPA-Auto in router admin if legacy 802.11g clients fail.",
+                        sourceTool = "iw-passive",
+                        confidence = 0.92,
+                        cvssScore = 5.3,
+                    )
+                }
+                net.wpsEnabled -> {
+                    findings += Finding(
+                        fingerprint = AssessmentPipeline.fingerprint("WIFI-WPS-ACTIVE", net.bssid),
+                        ruleId = "WIFI-WPS-ACTIVE",
+                        title = "Wi-Fi Protected Setup (WPS) enabled on '${net.ssid}'",
+                        severity = Severity.LOW,
+                        category = "Wi-Fi Posture",
+                        asset = asset,
+                        evidence = "wps=true bssid=${net.bssid}",
+                        whatItChecks = "Checks for active Wi-Fi Protected Setup information element.",
+                        riskContext = "PIN-based WPS can be brute-forced if rate limiting is absent.",
+                        remediation = "Disable WPS PIN in router wireless settings.",
+                        safeRollback = "Re-enable WPS button in router admin.",
+                        sourceTool = "iw-passive",
+                        confidence = 0.90,
+                        cvssScore = 3.5,
+                    )
+                }
+                net.securityPosture.contains("Transition") -> {
+                    findings += Finding(
+                        fingerprint = AssessmentPipeline.fingerprint("WIFI-WPA3-TRANSITION", net.bssid),
+                        ruleId = "WIFI-WPA3-TRANSITION",
+                        title = "WPA2/WPA3 Transition Mode active on '${net.ssid}'",
+                        severity = Severity.LOW,
+                        category = "Wi-Fi Posture",
+                        asset = asset,
+                        evidence = "akms=SAE+PSK pmf=${net.pmfStatus}",
+                        whatItChecks = "Checks for concurrent SAE and PSK authentication suites.",
+                        riskContext = "Transition mode allows legacy clients to downgrade to WPA2-PSK.",
+                        remediation = "Enforce WPA3-Only (SAE) once all client hardware supports it.",
+                        safeRollback = "Switch back to WPA2/WPA3 mixed in router settings.",
+                        sourceTool = "iw-passive",
+                        confidence = 0.88,
+                        cvssScore = 3.1,
+                    )
+                }
+                else -> {
+                    findings += Finding(
+                        fingerprint = AssessmentPipeline.fingerprint("WIFI-LEGACY-CIPHER", net.bssid),
+                        ruleId = "WIFI-LEGACY-CIPHER",
+                        title = "Nearby Wi-Fi '${net.ssid}' uses legacy encryption (${net.securityPosture})",
+                        severity = Severity.MEDIUM,
+                        category = "Wi-Fi Posture",
+                        asset = asset,
+                        evidence = "security=${net.securityPosture} signal=${net.signal}",
+                        whatItChecks = "Passively checks nearby Wi-Fi security advertisements.",
+                        riskContext = "Outdated ciphers weaken link-layer confidentiality.",
+                        remediation = "Upgrade access point firmware and use WPA2-AES or WPA3.",
+                        safeRollback = "Passive scan; nothing changed.",
+                        sourceTool = "iw-passive",
+                        confidence = 0.90,
+                        cvssScore = 5.0,
+                    )
+                }
+            }
+        }
+        return findings
+    }
 
     fun parseDiscoveredDevices(lines: List<String>, gatewayIp: String? = null): List<DiscoveredDevice> {
         val arpMap = mutableMapOf<String, Pair<String, String>>()

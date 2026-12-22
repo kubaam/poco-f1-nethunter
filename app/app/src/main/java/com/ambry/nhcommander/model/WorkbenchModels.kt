@@ -1,11 +1,11 @@
 package com.ambry.nhcommander.model
 
-enum class Severity(val rank: Int, val label: String, val plainLabel: String) {
-    CRITICAL(4, "CRITICAL", "Immediate Action"),
-    HIGH(3, "HIGH", "High Priority"),
-    MEDIUM(2, "MEDIUM", "Caution / Review"),
-    LOW(1, "LOW", "Advisory"),
-    INFO(0, "INFO", "Good to Know"),
+enum class Severity(val rank: Int, val label: String, val plainLabel: String, val defaultCvss: Double) {
+    CRITICAL(4, "CRITICAL", "Immediate Action", 9.1),
+    HIGH(3, "HIGH", "High Priority", 7.4),
+    MEDIUM(2, "MEDIUM", "Caution / Review", 5.3),
+    LOW(1, "LOW", "Advisory", 3.1),
+    INFO(0, "INFO", "Good to Know", 0.0),
 }
 
 enum class ExecutionMode {
@@ -31,6 +31,7 @@ enum class ExportFormat(val label: String, val extension: String) {
     MARKDOWN("Summary (Markdown)", "md"),
     JSON("JSON Data", "json"),
     SARIF("Security Standard (SARIF)", "sarif.json"),
+    HTML("Print HTML / PDF", "html"),
 }
 
 enum class WorkbenchTab(val title: String, val shortBadge: String) {
@@ -41,6 +42,26 @@ enum class WorkbenchTab(val title: String, val shortBadge: String) {
     AUDIT("History", "HIST"),
 }
 
+enum class UiMode(val label: String) {
+    BEGINNER("Beginner"),
+    EXPERT("Expert"),
+}
+
+enum class WizardStep(val stepNumber: Int, val label: String) {
+    TARGET(1, "TARGET"),
+    PREFLIGHT(2, "PREFLIGHT"),
+    RUNNING(3, "RUNNING"),
+    PARSED_OUTPUT(4, "PARSED"),
+    REMEDIATION(5, "FIX"),
+}
+
+enum class DiffStatus(val label: String) {
+    NEW("new"),
+    UNCHANGED("unchanged"),
+    DRIFTED("drifted"),
+    MISSING("missing"),
+}
+
 enum class CapabilityRequirement(val label: String) {
     LOCAL_ONLY("Phone Local"),
     ROOT_ASSISTED("Phone System"),
@@ -48,11 +69,13 @@ enum class CapabilityRequirement(val label: String) {
 }
 
 data class CheckOutcome(
-    val status: String, // "PASSED", "WARNING", "INFO", "FAILED", "PREVIEW", "BLOCKED"
+    val status: String, // "PASSED", "WARNING", "INFO", "FAILED", "PREVIEW", "BLOCKED", "UNSUPPORTED"
     val headline: String,
     val plainSummary: String,
     val rawLines: List<String> = emptyList(),
     val timestampUtc: String = "",
+    val durationMs: Long = 0L,
+    val executedCommand: String = "",
 )
 
 data class QuickTargetChip(
@@ -68,6 +91,49 @@ data class DiscoveredDevice(
     val state: String = "Online",
 )
 
+data class ScopeNote(
+    val noteId: String,
+    val operatorName: String,
+    val engagementLabel: String,
+    val authorizedTargets: String,
+    val createdUtc: String,
+)
+
+data class RfAdapterCapability(
+    val interfaceName: String,
+    val phy: String,
+    val transport: String, // "wifi" | "ble"
+    val driver: String,
+    val busType: String,
+    val bandsGhz: List<String> = emptyList(),
+    val htSupported: Boolean = false,
+    val vhtSupported: Boolean = false,
+    val heSupported: Boolean = false,
+    val dfsSupported: Boolean = false,
+    val monitorSupported: Boolean = false,
+    val monitorActive: Boolean = false,
+    val injectionStatus: String = "UNSUPPORTED",
+    val rfkillBlocked: Boolean = false,
+    val supportedModes: List<String> = emptyList(),
+    val regulatoryDomain: String = "UNKNOWN",
+    val txPower: String = "unknown",
+    val posture: String = "warn",
+    val remediation: String? = null,
+)
+
+data class NormalizedAsset(
+    val assetId: String,
+    val authorizationNoteId: String? = null,
+    val transport: String, // "wifi" | "ble" | "lan" | "web" | "rf"
+    val identifier: String,
+    val firstSeenUtc: String,
+    val lastSeenUtc: String,
+    val securityPosture: String, // "pass" | "warn" | "fail" | "unsupported"
+    val diffStatus: DiffStatus,
+    val evidenceSha256: String,
+    val metadataSummary: String,
+)
+
 data class DeviceReadiness(
     val kernel: String = "unknown",
     val cryptoState: String = "unknown",
@@ -81,6 +147,9 @@ data class DeviceReadiness(
     val chrootPresent: Boolean = false,
     val gptHealthy: Boolean? = null,
     val sshPasswordAuth: String = "unknown",
+    val regulatoryDomain: String = "UNKNOWN",
+    val bluetoothSummary: String = "unknown",
+    val rfAdapters: List<RfAdapterCapability> = emptyList(),
     val services: Map<String, Boolean> = emptyMap(),
     val listeningPorts: List<String> = emptyList(),
     val provenance: Provenance = Provenance.MOCKED_FIXTURE,
@@ -112,6 +181,10 @@ data class WirelessNetworkSummary(
     val signal: String,
     val securityPosture: String,
     val legacyRisk: Boolean,
+    val ciphers: List<String> = emptyList(),
+    val akms: List<String> = emptyList(),
+    val pmfStatus: String = "unknown",
+    val wpsEnabled: Boolean = false,
 )
 
 data class Finding(
@@ -131,6 +204,8 @@ data class Finding(
     val sources: List<String> = listOf(sourceTool),
     val duplicateCount: Int = 1,
     val port: Int? = null,
+    val cvssScore: Double = severity.defaultCvss,
+    val cvssVector: String = "CVSS:3.1/AV:A/AC:L/PR:N/UI:N/S:U/C:L/I:L/A:N",
 ) {
     fun priorityScore(): Double {
         val base = when (severity) {
@@ -169,6 +244,7 @@ data class PipelineResult(
     val jsonExport: String,
     val markdownExport: String,
     val sarifExport: String,
+    val htmlExport: String = "",
 )
 
 data class AuditLogEntry(
@@ -202,16 +278,23 @@ data class AdapterStatus(
 
 data class WorkbenchUiState(
     val activeTab: WorkbenchTab = WorkbenchTab.READINESS,
+    val uiMode: UiMode = UiMode.BEGINNER,
+    val wizardStep: WizardStep = WizardStep.TARGET,
     val dryRunMode: Boolean = true,
     val demoFixtureMode: Boolean = false,
+    val optInLabRf: Boolean = false,
     val busy: Boolean = false,
     val progressFraction: Float = 0f,
     val liveStatusHeadline: String = "System ready to scan",
     val securityScore: Int = 100,
     val checkCategoryFilter: String = "All",
+    val diffFirstOnly: Boolean = true,
     val readiness: DeviceReadiness = DeviceReadiness(),
     val quickTargets: List<QuickTargetChip> = emptyList(),
     val discoveredDevices: List<DiscoveredDevice> = emptyList(),
+    val inventoryAssets: List<NormalizedAsset> = emptyList(),
+    val scopeNotes: List<ScopeNote> = emptyList(),
+    val selectedScopeNoteId: String? = null,
     val targetInput: String = "127.0.0.1",
     val allowlist: List<AllowlistEntry> = emptyList(),
     val checks: List<GuidedCheck> = emptyList(),
@@ -229,4 +312,5 @@ data class WorkbenchUiState(
     val bannerMessage: String? = null,
     val showHelpSheet: Boolean = false,
     val showCustomTargetDialog: Boolean = false,
+    val showScopeDialog: Boolean = false,
 )

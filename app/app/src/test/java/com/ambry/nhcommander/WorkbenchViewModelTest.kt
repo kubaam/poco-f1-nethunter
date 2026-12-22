@@ -113,4 +113,52 @@ class WorkbenchViewModelTest {
         val mismatch = AdapterRegistry.verifyAdapter(spec, binaryPresent = true, stagedArchiveBytes = "tampered".toByteArray())
         assertEquals("CHECKSUM_MISMATCH", mismatch.stateLabel)
     }
+
+    @Test
+    fun inMemoryInventoryStoreTracksBaselineDriftLifecycle() {
+        val store = com.ambry.nhcommander.data.InMemoryInventoryStore()
+        val now = "2026-12-22T00:00:00Z"
+
+        // 1. First observation -> new
+        val (assets1, counts1) = store.upsertObservations(
+            transport = "wifi",
+            observations = listOf(
+                com.ambry.nhcommander.data.ObservedAssetInput("HomeNet (AA:BB:CC:DD:EE:01)", "pass", "pass|CCMP|SAE", "Ch 36"),
+                com.ambry.nhcommander.data.ObservedAssetInput("GuestNet (AA:BB:CC:DD:EE:02)", "warn", "warn|TKIP", "Ch 6"),
+            ),
+            authorizationNoteId = null,
+            nowUtc = now,
+        )
+        assertEquals(2, assets1.size)
+        assertEquals(2, counts1["new"])
+
+        // 2. Second observation: GuestNet disappears -> marked missing
+        val (_, counts2) = store.upsertObservations(
+            transport = "wifi",
+            observations = listOf(
+                com.ambry.nhcommander.data.ObservedAssetInput("HomeNet (AA:BB:CC:DD:EE:01)", "pass", "pass|CCMP|SAE", "Ch 36"),
+            ),
+            authorizationNoteId = null,
+            nowUtc = now,
+            markMissing = true,
+        )
+        assertEquals(1, counts2["unchanged"])
+        assertEquals(1, counts2["missing"])
+
+        // 3. Third observation: HomeNet posture changes -> drifted
+        val (_, counts3) = store.upsertObservations(
+            transport = "wifi",
+            observations = listOf(
+                com.ambry.nhcommander.data.ObservedAssetInput("HomeNet (AA:BB:CC:DD:EE:01)", "warn", "warn|CCMP", "Ch 36"),
+            ),
+            authorizationNoteId = null,
+            nowUtc = now,
+            markMissing = false,
+        )
+        assertEquals(1, counts3["drifted"])
+
+        val scope = store.createScopeNote("tester", "test-lab", "10.10.10.0/24", now)
+        assertEquals("tester", scope.operatorName)
+        assertEquals(1, store.listScopeNotes().size)
+    }
 }

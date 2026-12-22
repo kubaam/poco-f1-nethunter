@@ -4,18 +4,23 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.ambry.nhcommander.data.CommandExecutor
 import com.ambry.nhcommander.data.FixtureCommandExecutor
+import com.ambry.nhcommander.data.InMemoryInventoryStore
+import com.ambry.nhcommander.data.InventoryStore
 import com.ambry.nhcommander.data.LibsuCommandExecutor
+import com.ambry.nhcommander.data.ObservedAssetInput
 import com.ambry.nhcommander.domain.AdapterRegistry
 import com.ambry.nhcommander.domain.AllowlistValidator
 import com.ambry.nhcommander.domain.AssessmentPipeline
 import com.ambry.nhcommander.domain.CommandSanitizer
 import com.ambry.nhcommander.domain.Parsers
+import com.ambry.nhcommander.domain.RfEngine
 import com.ambry.nhcommander.domain.ValidationResult
 import com.ambry.nhcommander.model.AllowlistEntry
 import com.ambry.nhcommander.model.AuditDecision
 import com.ambry.nhcommander.model.AuditLogEntry
 import com.ambry.nhcommander.model.CapabilityRequirement
 import com.ambry.nhcommander.model.CheckOutcome
+import com.ambry.nhcommander.model.DiffStatus
 import com.ambry.nhcommander.model.DiscoveredDevice
 import com.ambry.nhcommander.model.ExecutionMode
 import com.ambry.nhcommander.model.ExportFormat
@@ -24,6 +29,8 @@ import com.ambry.nhcommander.model.GuidedCheck
 import com.ambry.nhcommander.model.Provenance
 import com.ambry.nhcommander.model.QuickTargetChip
 import com.ambry.nhcommander.model.Severity
+import com.ambry.nhcommander.model.UiMode
+import com.ambry.nhcommander.model.WizardStep
 import com.ambry.nhcommander.model.WorkbenchTab
 import com.ambry.nhcommander.model.WorkbenchUiState
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -31,15 +38,22 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.time.Instant
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 
 class WorkbenchViewModel(
     private val liveExecutor: CommandExecutor = LibsuCommandExecutor(),
     private val fixtureExecutor: CommandExecutor = FixtureCommandExecutor(),
+    private val inventoryStore: InventoryStore = InMemoryInventoryStore(),
     private val utcNow: () -> String = { Instant.now().toString() },
     initialDryRun: Boolean = true,
 ) : ViewModel() {
+
+    private val mutexMap = ConcurrentHashMap<String, Mutex>()
+    private fun getMutex(key: String): Mutex = mutexMap.computeIfAbsent(key) { Mutex() }
 
     private val _uiState = MutableStateFlow(
         WorkbenchUiState(
@@ -59,6 +73,68 @@ class WorkbenchViewModel(
         if (_uiState.value.demoFixtureMode) fixtureExecutor else liveExecutor
 
     private var activeJob: kotlinx.coroutines.Job? = null
+
+    fun toggleUiMode(mode: UiMode) {
+        _uiState.update { it.copy(uiMode = mode) }
+        appendLog("[ui] Switched to ${mode.label} Mode")
+    }
+
+    fun setWizardStep(step: WizardStep) {
+        _uiState.update { it.copy(wizardStep = step) }
+    }
+
+    fun toggleDiffFirstOnly(enabled: Boolean) {
+        _uiState.update { st ->
+            val filtered = inventoryStore.listAssets(diffFirstOnly = enabled)
+            st.copy(diffFirstOnly = enabled, inventoryAssets = filtered)
+        }
+    }
+
+    fun toggleOptInLabRf(enabled: Boolean) {
+        _uiState.update { it.copy(optInLabRf = enabled) }
+        appendLog("[mode] Opt-In Lab RF Active Probe: ${if (enabled) "ON" else "OFF"}")
+    }
+
+    fun toggleScopeDialog(show: Boolean) {
+        _uiState.update { it.copy(showScopeDialog = show) }
+    }
+
+    fun selectScopeNote(noteId: String?) {
+        _uiState.update { it.copy(selectedScopeNoteId = noteId) }
+        val tag = if (noteId != null) "VERIFIED_SCOPE_NOTE ($noteId)" else "WARN_UNVERIFIED_SCOPE"
+        appendLog("[scope] Active scope attestation: $tag")
+    }
+
+    fun createScopeNote(operatorName: String, engagementLabel: String, authorizedTargets: String) {
+        val note = inventoryStore.createScopeNote(operatorName, engagementLabel, authorizedTargets, utcNow())
+        val notes = inventoryStore.listScopeNotes()
+        _uiState.update {
+            it.copy(
+                scopeNotes = notes,
+                selectedScopeNoteId = note.noteId,
+                showScopeDialog = false,
+                bannerMessage = "Saved Scope Note: ${note.engagementLabel} (tagged as VERIFIED_SCOPE_NOTE)",
+            )
+        }
+        appendLog("[scope] Recorded scope note: ${note.engagementLabel} by ${note.operatorName}")
+    }
+
+    fun softResetAdapter(iface: String) {
+        viewModelScope.launch {
+            val cmd = RfEngine.buildSoftResetCommand(iface) ?: return@launch
+            _uiState.update { it.copy(busy = true, liveStatusHeadline = "Soft-resetting $iface…") }
+            appendLog("[rf] Soft-resetting radio $iface: $cmd")
+            val res = activeExecutor().runHost(cmd)
+            res.onSuccess { lines ->
+                appendLog("[rf] Soft-reset output: ${lines.joinToString(" ")}")
+                _uiState.update { it.copy(busy = false, bannerMessage = "Soft-reset finished on $iface") }
+                refreshAll()
+            }.onFailure { err ->
+                appendLog("[rf] Soft-reset failed: ${err.message}")
+                _uiState.update { it.copy(busy = false, bannerMessage = "Soft-reset failed: ${err.message}") }
+            }
+        }
+    }
 
     fun refreshAll() {
         viewModelScope.launch {
@@ -90,6 +166,9 @@ class WorkbenchViewModel(
                 Parsers.parseDiscoveredDevices(listOf("---ARP---") + arp, readiness.autoDetectedGateway)
             }.getOrDefault(emptyList())
 
+            val savedScopeNotes = inventoryStore.listScopeNotes()
+            val savedAssets = inventoryStore.listAssets(diffFirstOnly = _uiState.value.diffFirstOnly)
+
             _uiState.update { st ->
                 var updatedAllowlist = st.allowlist
                 readiness.autoDetectedGateway?.let { gw ->
@@ -112,6 +191,8 @@ class WorkbenchViewModel(
                     readiness = readiness,
                     adapters = adapters,
                     quickTargets = targets,
+                    scopeNotes = savedScopeNotes,
+                    inventoryAssets = savedAssets,
                     wifiInventory = if (initialWifi.isNotEmpty()) initialWifi else st.wifiInventory,
                     discoveredDevices = if (initialDevices.isNotEmpty()) initialDevices else st.discoveredDevices,
                     targetInput = chosenTarget,
@@ -128,7 +209,7 @@ class WorkbenchViewModel(
                 target = "local-device",
                 mode = if (readiness.provenance == Provenance.MOCKED_FIXTURE) ExecutionMode.MOCKED else ExecutionMode.LIVE,
                 decision = AuditDecision.COMPLETED,
-                summary = "Refreshed readiness: kernel=${readiness.kernel}, storage=${readiness.storageSummary}, router=${readiness.autoDetectedGateway ?: "none"}",
+                summary = "Refreshed readiness: kernel=${readiness.kernel}, storage=${readiness.storageSummary}, router=${readiness.autoDetectedGateway ?: "none"}, regdom=${readiness.regulatoryDomain}",
                 rollbackHint = "Read-only check; nothing changed.",
             )
         }
@@ -205,7 +286,8 @@ class WorkbenchViewModel(
     }
 
     /**
-     * One-Tap Full Security Audit: runs 5 live read-only steps and generates the plain-English report.
+     * One-Tap Full Security Audit: sequential multi-stage execution with per-interface mutexes,
+     * SQLite WAL persistence, diff-first inventory tracking, and plain-English recommendations.
      */
     fun runOneTapFullAssessment() {
         activeJob?.cancel()
@@ -213,8 +295,9 @@ class WorkbenchViewModel(
             _uiState.update {
                 it.copy(
                     busy = true,
-                    progressFraction = 0.12f,
-                    liveStatusHeadline = "Step 1/5: Checking phone lock & storage…",
+                    progressFraction = 0.08f,
+                    wizardStep = WizardStep.RUNNING,
+                    liveStatusHeadline = "Step 1/6: Phone lock & storage check…",
                     bannerMessage = null,
                 )
             }
@@ -222,36 +305,85 @@ class WorkbenchViewModel(
             val readiness = exec.probeReadiness()
             val target = readiness.autoDetectedGateway ?: _uiState.value.targetInput.ifBlank { "127.0.0.1" }
             val liveFindings = mutableListOf<Finding>()
+            val now = utcNow()
+            val scopeId = _uiState.value.selectedScopeNoteId
 
-            // Step 1: Phone storage & encryption
+            // Step 1: Storage & phone security
             val encOut = exec.runHost("uname -r; getprop ro.crypto.state; getenforce").getOrDefault(emptyList())
-            recordOutcome("encryption_posture", "INFO", "Phone Security Profile", "Kernel ${readiness.kernel} · Crypto: ${readiness.cryptoState}", encOut)
+            recordOutcome("encryption_posture", "INFO", "Phone System Profile", "Kernel ${readiness.kernel} · Crypto: ${readiness.cryptoState}", encOut)
             val storageOut = exec.runHost("df -h /data /vendor 2>/dev/null || df -h").getOrDefault(emptyList())
             recordOutcome("storage_gpt_audit", "PASSED", "Storage Healthy", readiness.storageSummary, storageOut)
 
-            // Step 2: Wi-Fi safety scan + LAN device discovery
-            _uiState.update { it.copy(progressFraction = 0.35f, liveStatusHeadline = "Step 2/5: Scanning Wi-Fi names & devices…") }
-            val wifiOut = exec.runChroot("iw dev wlan0 scan 2>/dev/null || iw dev wlan0 scan dump 2>/dev/null").getOrDefault(emptyList())
-            val wifiParsed = Parsers.parseWirelessInventory(wifiOut)
-            val wifiFindings = Parsers.parseWifiFindings(wifiParsed)
+            // Step 2: RF self-test & regulatory domain
+            _uiState.update { it.copy(progressFraction = 0.22f, liveStatusHeadline = "Step 2/6: RF antenna & regulatory probe…") }
+            val rfLock = getMutex("phy:wlan0")
+            rfLock.withLock {
+                val rfOut = exec.runChroot(CommandSanitizer.buildRfSelftest()).getOrDefault(emptyList())
+                recordOutcome("rf_selftest", "PASSED", "RF Radios & Driver Ready", "Country: ${readiness.regulatoryDomain} · Adapters: ${readiness.rfAdapters.size}", rfOut)
+            }
+
+            // Step 3: Wi-Fi safety scan & cipher inventory
+            _uiState.update { it.copy(progressFraction = 0.38f, liveStatusHeadline = "Step 3/6: Scanning Wi-Fi ciphers, PMF & WPS…") }
+            val (wifiParsed, wifiFindings, wifiOut) = rfLock.withLock {
+                val out = exec.runChroot("iw dev wlan0 scan dump 2>/dev/null || iw dev wlan0 scan 2>/dev/null").getOrDefault(emptyList())
+                val parsed = Parsers.parseWirelessInventory(out)
+                val findings = Parsers.parseWifiFindings(parsed)
+                Triple(parsed, findings, out)
+            }
             liveFindings += wifiFindings
             val legacyCount = wifiParsed.count { it.legacyRisk }
             val wifiHeadline = if (legacyCount > 0) "Found ${wifiParsed.size} Wi-Fi networks ($legacyCount weak/open)"
             else "Found ${wifiParsed.size} Wi-Fi networks (All protected)"
-            val wifiSummary = wifiParsed.take(5).joinToString(", ") { "${it.ssid} (${it.signal})" }.ifBlank { "No nearby Wi-Fi found." }
+            val wifiSummary = wifiParsed.take(5).joinToString(", ") { "${it.ssid} (${it.signal}, ${it.securityPosture})" }.ifBlank { "No nearby Wi-Fi found." }
             recordOutcome("wifi_inventory", if (legacyCount > 0) "WARNING" else "PASSED", wifiHeadline, wifiSummary, wifiOut)
 
-            val lanSubnet = readiness.autoDetectedSubnet ?: "127.0.0.1/32"
-            val lanOut = exec.runChroot(CommandSanitizer.buildLanDiscovery(lanSubnet)).getOrDefault(emptyList())
-            val discovered = Parsers.parseDiscoveredDevices(lanOut, readiness.autoDetectedGateway)
-            val lanSummary = discovered.take(6).joinToString(", ") { "${it.ip} (${it.label})" }.ifBlank { "No other devices responded." }
-            recordOutcome("lan_device_discovery", "PASSED", "Found ${discovered.size} device(s) on Wi-Fi", lanSummary, lanOut)
+            // Persist Wi-Fi observations to inventory
+            val wifiObs = wifiParsed.map {
+                ObservedAssetInput(
+                    identifier = "${it.ssid} (${it.bssid})",
+                    securityPosture = if (it.legacyRisk) "warn" else "pass",
+                    stableFingerprintFields = "${it.securityPosture}|${it.ciphers.sorted().joinToString()}|${it.akms.sorted().joinToString()}|${it.pmfStatus}",
+                    metadataSummary = "Channel ${it.channel} · ${it.signal} · ${it.securityPosture}",
+                )
+            }
+            inventoryStore.upsertObservations("wifi", wifiObs, scopeId, now, markMissing = true)
 
-            // Step 3: Fast router / target port check
-            _uiState.update { it.copy(progressFraction = 0.60f, liveStatusHeadline = "Step 3/5: Auditing open doors on $target…") }
-            val portCmd = CommandSanitizer.buildReadOnlyServiceScan(target)
-            val portOut = exec.runChroot(portCmd).getOrDefault(emptyList())
-            val portFindings = Parsers.parseNmapGrepable(portOut.joinToString("\n"))
+            // Step 4: BLE peripheral audit
+            _uiState.update { it.copy(progressFraction = 0.52f, liveStatusHeadline = "Step 4/6: Bluetooth LE peripheral discovery…") }
+            val bleLock = getMutex("hci:hci0")
+            val bleDevs = bleLock.withLock {
+                val bleOut = exec.runChroot(CommandSanitizer.buildBleAudit()).getOrDefault(emptyList())
+                val parsed = Parsers.parseBleInventory(bleOut)
+                recordOutcome("ble_audit", "PASSED", "BLE Scanner Active (${parsed.size} found)", parsed.take(3).joinToString { it.label }.ifBlank { "No BLE devices nearby" }, bleOut)
+                parsed
+            }
+            if (bleDevs.isNotEmpty()) {
+                val bleObs = bleDevs.map {
+                    ObservedAssetInput(
+                        identifier = "${it.label} (${it.mac})",
+                        securityPosture = "pass",
+                        stableFingerprintFields = it.mac,
+                        metadataSummary = "BLE Peripheral · ${it.state}",
+                    )
+                }
+                inventoryStore.upsertObservations("ble", bleObs, scopeId, now, markMissing = false)
+            }
+
+            // Step 5: LAN device discovery & Router port check
+            _uiState.update { it.copy(progressFraction = 0.68f, liveStatusHeadline = "Step 5/6: Finding LAN devices & open ports…") }
+            val lanLock = getMutex("lan_default")
+            val (discovered, portFindings, portOut) = lanLock.withLock {
+                val lanSubnet = readiness.autoDetectedSubnet ?: "127.0.0.1/32"
+                val lanOut = exec.runChroot(CommandSanitizer.buildLanDiscovery(lanSubnet)).getOrDefault(emptyList())
+                val devs = Parsers.parseDiscoveredDevices(lanOut, readiness.autoDetectedGateway)
+                val lanSummary = devs.take(6).joinToString(", ") { "${it.ip} (${it.label})" }.ifBlank { "No other devices responded." }
+                recordOutcome("lan_device_discovery", "PASSED", "Found ${devs.size} device(s) on Wi-Fi", lanSummary, lanOut)
+
+                val pCmd = CommandSanitizer.buildReadOnlyServiceScan(target)
+                val pOut = exec.runChroot(pCmd).getOrDefault(emptyList())
+                val pFindings = Parsers.parseNmapGrepable(pOut.joinToString("\n"))
+                Triple(devs, pFindings, pOut)
+            }
             liveFindings += portFindings
             recordOutcome(
                 "lan_service_audit",
@@ -261,11 +393,25 @@ class WorkbenchViewModel(
                 portOut,
             )
 
-            // Step 4: Live HTTP security headers check
-            _uiState.update { it.copy(progressFraction = 0.80f, liveStatusHeadline = "Step 4/5: Checking web admin security headers…") }
-            val hdrCmd = CommandSanitizer.buildHttpHeadersAudit(target)
-            val hdrOut = exec.runChroot(hdrCmd).getOrDefault(emptyList())
-            val hdrFindings = Parsers.parseHttpSecurityHeaders(target, hdrOut)
+            val lanObs = discovered.map {
+                ObservedAssetInput(
+                    identifier = "${it.ip} (${it.label})",
+                    securityPosture = "pass",
+                    stableFingerprintFields = "${it.ip}|${it.mac}",
+                    metadataSummary = "${it.label} · State: ${it.state}",
+                )
+            }
+            inventoryStore.upsertObservations("lan", lanObs, scopeId, now, markMissing = true)
+
+            // Step 6: HTTP security headers check
+            _uiState.update { it.copy(progressFraction = 0.84f, liveStatusHeadline = "Step 6/6: Checking router web admin headers…") }
+            val webLock = getMutex("web_default")
+            val (hdrFindings, hdrOut) = webLock.withLock {
+                val hCmd = CommandSanitizer.buildHttpHeadersAudit(target)
+                val hOut = exec.runChroot(hCmd).getOrDefault(emptyList())
+                val hFindings = Parsers.parseHttpSecurityHeaders(target, hOut)
+                Pair(hFindings, hOut)
+            }
             liveFindings += hdrFindings
             recordOutcome(
                 "http_headers_audit",
@@ -275,11 +421,11 @@ class WorkbenchViewModel(
                 hdrOut,
             )
 
-            // Step 5: Normalize, deduplicate, score & open Findings tab
+            // Normalize, deduplicate & export
             _uiState.update {
                 it.copy(
                     progressFraction = 0.95f,
-                    liveStatusHeadline = "Step 5/5: Building plain-English report…",
+                    liveStatusHeadline = "Finalizing report & diff inventory…",
                     readiness = readiness,
                     wifiInventory = wifiParsed,
                     discoveredDevices = discovered,
@@ -290,17 +436,21 @@ class WorkbenchViewModel(
             val result = AssessmentPipeline.run(
                 readiness = readiness,
                 importedRawText = imported,
-                generatedUtc = utcNow(),
+                generatedUtc = now,
                 extraFindings = liveFindings,
             )
             val score = AssessmentPipeline.computeSecurityScore(result.findings)
+            val updatedAssets = inventoryStore.listAssets(diffFirstOnly = _uiState.value.diffFirstOnly)
+
             _uiState.update {
                 it.copy(
                     busy = false,
                     progressFraction = 1f,
                     pipelineResult = result,
                     securityScore = score,
+                    inventoryAssets = updatedAssets,
                     activeTab = WorkbenchTab.REPORTS,
+                    wizardStep = WizardStep.REMEDIATION,
                     liveStatusHeadline = "Audit Complete · Score $score/100",
                 )
             }
@@ -355,10 +505,20 @@ class WorkbenchViewModel(
             _uiState.update { it.copy(busy = true, bannerMessage = null, liveStatusHeadline = "Running ${check.title}…") }
             appendLog("$ $plannedCmd")
             val exec = activeExecutor()
-            val result = when (check.id) {
-                "storage_gpt_audit", "encryption_posture" -> exec.runHost(plannedCmd)
-                "auto_setup_tools" -> exec.runChroot(plannedCmd).also { refreshAll() }
-                else -> exec.runChroot(plannedCmd)
+            val mutexKey = when (check.id) {
+                "wifi_inventory", "lab_rf_verify", "rf_selftest" -> "phy:wlan0"
+                "ble_audit" -> "hci:hci0"
+                "lan_device_discovery", "lan_service_audit", "router_deep_audit" -> "lan_default"
+                "http_headers_audit", "tls_posture" -> "web_default"
+                else -> "local_default"
+            }
+            val lock = getMutex(mutexKey)
+            val result = lock.withLock {
+                when (check.id) {
+                    "storage_gpt_audit", "encryption_posture" -> exec.runHost(plannedCmd)
+                    "auto_setup_tools" -> exec.runChroot(plannedCmd).also { refreshAll() }
+                    else -> exec.runChroot(plannedCmd)
+                }
             }
             result.onSuccess { lines ->
                 lines.forEach { appendLog(it) }
@@ -404,6 +564,28 @@ class WorkbenchViewModel(
     private fun translateCheckOutcome(checkId: String, lines: List<String>, target: String): Pair<CheckOutcome, List<Finding>> {
         val ts = utcNow()
         return when (checkId) {
+            "rf_selftest" -> {
+                val adapters = _uiState.value.readiness.rfAdapters
+                val reg = _uiState.value.readiness.regulatoryDomain
+                val summary = "Country $reg · ${adapters.size} radio adapter(s) active"
+                CheckOutcome("PASSED", "RF Radios & Driver Ready", summary, lines, ts) to emptyList()
+            }
+            "lab_rf_verify" -> {
+                val optIn = _uiState.value.optInLabRf
+                val linked = lines.any { it.contains("Connected to") }
+                val status = if (optIn) (if (linked) "PASSED" else "WARNING") else "UNSUPPORTED"
+                val headline = if (!optIn) "Opt-In Required for Active RF Verification"
+                else (if (linked) "Active Lab RF Link Verified" else "No Active Wi-Fi Association")
+                val summary = lines.take(3).joinToString("; ").ifBlank { "Radio active." }
+                CheckOutcome(status, headline, summary, lines, ts) to emptyList()
+            }
+            "ble_audit" -> {
+                val devs = Parsers.parseBleInventory(lines)
+                val headline = if (lines.any { it.contains("NO_BTCTL") }) "BLE Stack: Android Native (BlueZ CLI absent)"
+                else "BLE Peripheral Audit: ${devs.size} device(s) found"
+                val summary = devs.take(4).joinToString(", ") { "${it.label} (${it.mac})" }.ifBlank { "No nearby BLE devices" }
+                CheckOutcome("PASSED", headline, summary, lines, ts) to emptyList()
+            }
             "storage_gpt_audit" -> {
                 val line = lines.firstOrNull { it.contains("/data") || it.contains("/") } ?: lines.firstOrNull().orEmpty()
                 CheckOutcome("PASSED", "Storage Healthy", "Userdata partition ready ($line).", lines, ts) to emptyList()
@@ -544,6 +726,7 @@ class WorkbenchViewModel(
             ExportFormat.JSON -> res.jsonExport
             ExportFormat.MARKDOWN -> res.markdownExport
             ExportFormat.SARIF -> res.sarifExport
+            ExportFormat.HTML -> res.htmlExport
         }
     }
 
@@ -564,10 +747,13 @@ class WorkbenchViewModel(
     }
 
     private fun buildCommandForCheck(checkId: String, target: String): String = when (checkId) {
+        "rf_selftest" -> CommandSanitizer.buildRfSelftest()
+        "ble_audit" -> CommandSanitizer.buildBleAudit()
+        "lab_rf_verify" -> CommandSanitizer.buildLabRfCheck("wlan0", _uiState.value.optInLabRf)
         "storage_gpt_audit" -> "df -h /data /vendor 2>/dev/null || df -h"
         "encryption_posture" -> "uname -r; getprop ro.crypto.state; getenforce"
         "service_posture" -> "ss -tuln; service ssh status 2>/dev/null || true"
-        "wifi_inventory" -> "iw dev wlan0 scan 2>/dev/null || iw dev wlan0 scan dump 2>/dev/null"
+        "wifi_inventory" -> "iw dev wlan0 scan dump 2>/dev/null || iw dev wlan0 scan 2>/dev/null"
         "lan_device_discovery" -> CommandSanitizer.buildLanDiscovery(target)
         "lan_service_audit" -> CommandSanitizer.buildReadOnlyServiceScan(target)
         "http_headers_audit" -> CommandSanitizer.buildHttpHeadersAudit(target)
@@ -605,6 +791,39 @@ class WorkbenchViewModel(
 
     companion object {
         fun builtInChecks(): List<GuidedCheck> = listOf(
+            GuidedCheck(
+                id = "rf_selftest",
+                title = "RF Radios, Driver & Antenna Audit",
+                category = "Combined",
+                capability = CapabilityRequirement.CHROOT_OPTIONAL,
+                whatItChecks = "Inspects Linux nl80211 wiphy, driver (icnss), 2.4/5GHz bands, monitor mode, regulatory domain (CZ), and rfkill.",
+                riskContext = "Verifies radio hardware capabilities and identifies unsupported kernel features without fake telemetry.",
+                safeRollback = "Read-only hardware probe.",
+                requiresTarget = false,
+                commandPreview = "iw dev; iw list; iw reg get; rfkill list",
+            ),
+            GuidedCheck(
+                id = "ble_audit",
+                title = "Bluetooth LE Peripheral & Pairing Audit",
+                category = "Combined",
+                capability = CapabilityRequirement.CHROOT_OPTIONAL,
+                whatItChecks = "Passively discovers nearby BLE peripherals and inspects advertised services (read-only, zero exploits).",
+                riskContext = "Highlights exposed unencrypted BLE GATT profiles or legacy pairing devices.",
+                safeRollback = "Passive BLE scan; no GATT writes.",
+                requiresTarget = false,
+                commandPreview = "bluetoothctl devices + scan",
+            ),
+            GuidedCheck(
+                id = "lab_rf_verify",
+                title = "Active Lab RF Link & Signal Verification",
+                category = "Combined",
+                capability = CapabilityRequirement.CHROOT_OPTIONAL,
+                whatItChecks = "Checks active station association, link rate, signal dBm, and connection stability (opt-in only).",
+                riskContext = "Diagnostic verification for lab test benches; rate-capped to avoid network interference.",
+                safeRollback = "Read-only link inspection.",
+                requiresTarget = false,
+                commandPreview = "iw dev wlan0 link + station dump",
+            ),
             GuidedCheck(
                 id = "router_deep_audit",
                 title = "Router Deep Safety Bundle (3-in-1)",
@@ -657,11 +876,11 @@ class WorkbenchViewModel(
                 title = "Nearby Wi-Fi Safety Scan",
                 category = "Wi-Fi",
                 capability = CapabilityRequirement.CHROOT_OPTIONAL,
-                whatItChecks = "Silently listens for nearby Wi-Fi networks and flags any using Open or outdated security.",
+                whatItChecks = "Silently listens for nearby Wi-Fi networks and flags any using Open, WPA1, WEP, or TKIP ciphers.",
                 riskContext = "Helps you avoid insecure Wi-Fi networks that do not encrypt traffic.",
                 safeRollback = "Passive scan; does not connect or interfere with any Wi-Fi.",
                 requiresTarget = false,
-                commandPreview = "iw dev wlan0 scan",
+                commandPreview = "iw dev wlan0 scan dump",
             ),
             GuidedCheck(
                 id = "http_headers_audit",

@@ -265,6 +265,7 @@ object AssessmentPipeline {
         val jsonOut = exportJson(generatedUtc, readiness, stages, finalMetrics, deduped)
         val mdOut = exportMarkdown(generatedUtc, readiness, stages, finalMetrics, deduped)
         val sarifOut = exportSarif(deduped)
+        val htmlOut = exportHtml(generatedUtc, readiness, stages, finalMetrics, deduped)
 
         return PipelineResult(
             generatedUtc = generatedUtc,
@@ -275,7 +276,60 @@ object AssessmentPipeline {
             jsonExport = jsonOut,
             markdownExport = mdOut,
             sarifExport = sarifOut,
+            htmlExport = htmlOut,
         )
+    }
+
+    fun exportHtml(
+        generatedUtc: String,
+        readiness: DeviceReadiness,
+        stages: List<PipelineStageState>,
+        metrics: PipelineMetrics,
+        findings: List<Finding>,
+        scopeTag: String = "WARN_UNVERIFIED_SCOPE",
+    ): String {
+        fun esc(s: String): String = s
+            .replace("&", "&amp;")
+            .replace("<", "&lt;")
+            .replace(">", "&gt;")
+            .replace("\"", "&quot;")
+            .replace("'", "&#39;")
+
+        val bannerColor = if (scopeTag == "VERIFIED_SCOPE_NOTE") "#166534" else "#92400e"
+        val bannerBg = if (scopeTag == "VERIFIED_SCOPE_NOTE") "#dcfce7" else "#fef3c7"
+        val bannerBorder = if (scopeTag == "VERIFIED_SCOPE_NOTE") "#22c55e" else "#f59e0b"
+
+        val sb = StringBuilder()
+        sb.appendLine("<!doctype html><html lang='en'><head><meta charset='utf-8'/><title>NH Commander Report</title>")
+        sb.appendLine("<style>")
+        sb.appendLine("body{font-family:-apple-system,sans-serif;margin:24px;color:#0f172a;background:#fff;}")
+        sb.appendLine(".banner{padding:12px;border-radius:8px;margin-bottom:16px;font-weight:600;background:$bannerBg;color:$bannerColor;border:1px solid $bannerBorder;}")
+        sb.appendLine(".card{border:1px solid #cbd5e1;border-radius:8px;padding:12px;margin-bottom:12px;}")
+        sb.appendLine(".badge{display:inline-block;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:700;}")
+        sb.appendLine(".badge-crit,.badge-high{background:#fee2e2;color:#991b1b;} .badge-med{background:#fef3c7;color:#92400e;} .badge-low,.badge-info{background:#dcfce7;color:#166534;}")
+        sb.appendLine("@media print{body{margin:10mm;}}")
+        sb.appendLine("</style></head><body>")
+        sb.appendLine("<h1>NH Commander Defensive Assessment Report</h1>")
+        sb.appendLine("<div class='banner'>${esc(scopeTag)} · Device: ${esc(readiness.kernel)} (${esc(readiness.provenance.badge)}) · UTC: ${esc(generatedUtc)}</div>")
+        sb.appendLine("<p><strong>Summary:</strong> ${metrics.rawCount} raw checks &rarr; ${metrics.deduplicatedCount} unique findings (${metrics.duplicatesMerged} duplicates merged).</p>")
+        sb.appendLine("<h2>Findings &amp; Plain-English Fixes</h2>")
+        for ((idx, f) in findings.withIndex()) {
+            val badgeClass = when (f.severity) {
+                Severity.CRITICAL, Severity.HIGH -> "badge-crit"
+                Severity.MEDIUM -> "badge-med"
+                else -> "badge-low"
+            }
+            sb.appendLine("<article class='card'>")
+            sb.appendLine("<div><span class='badge $badgeClass'>${esc(f.severity.label)} · CVSS ${f.cvssScore}</span> <strong>#${idx + 1} ${esc(f.title)}</strong></div>")
+            sb.appendLine("<p><strong>Asset:</strong> <code>${esc(f.asset)}</code></p>")
+            sb.appendLine("<p><strong>What it checks:</strong> ${esc(f.whatItChecks)}</p>")
+            sb.appendLine("<p><strong>Risk context:</strong> ${esc(f.riskContext)}</p>")
+            sb.appendLine("<p><strong>How to fix:</strong> <span style='color:#166534;font-weight:600;'>${esc(f.remediation)}</span></p>")
+            sb.appendLine("<p><small>Safe rollback: ${esc(f.safeRollback)} | Evidence: <code>${esc(f.evidence)}</code></small></p>")
+            sb.appendLine("</article>")
+        }
+        sb.appendLine("</body></html>")
+        return sb.toString()
     }
 
     fun exportJson(

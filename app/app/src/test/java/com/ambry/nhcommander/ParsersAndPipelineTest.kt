@@ -94,4 +94,76 @@ class ParsersAndPipelineTest {
         val score = AssessmentPipeline.computeSecurityScore(headerFindings)
         assertTrue(score in 80..95)
     }
+
+    @Test
+    fun rfEngineParsesBandsAndMonitorCapabilitiesCorrectly() {
+        val devLines = listOf(
+            "phy#0",
+            "\tInterface wlan0",
+            "\ttype managed",
+            "\ttxpower 20.00 dBm",
+        )
+        val devs = com.ambry.nhcommander.domain.RfEngine.parseIwDev(devLines)
+        assertEquals(1, devs.size)
+        assertEquals("wlan0", devs[0].interfaceName)
+
+        val listLines = listOf(
+            "Wiphy phy0",
+            "\tSupported interface modes:",
+            "\t\t * managed",
+            "\t\t * monitor",
+            "\tSupported TX frame types:",
+            "\t\t * monitor:",
+            "\tBand 1:",
+            "\t\t* 2412 MHz [1] (20.0 dBm)",
+            "\tBand 2:",
+            "\t\t* 5180 MHz [36] (20.0 dBm)",
+        )
+        val phys = com.ambry.nhcommander.domain.RfEngine.parseIwList(listLines)
+        assertEquals(1, phys.size)
+        val p = phys["phy0"]!!
+        assertTrue(p.monitorSupported)
+        assertEquals(listOf("2.4", "5"), p.bands)
+
+        val adapters = com.ambry.nhcommander.domain.RfEngine.buildRfAdapters(
+            devLines,
+            listLines,
+            listOf("country CZ: DFS-ETSI"),
+            listOf("0: phy0: Wireless LAN\n\tSoft blocked: no\n\tHard blocked: no"),
+            wlanDriver = "icnss",
+            bluetoothSummary = "state: ON",
+        )
+        assertEquals(2, adapters.size)
+        assertEquals("CZ", adapters[0].regulatoryDomain)
+        assertTrue(adapters[0].monitorSupported)
+    }
+
+    @Test
+    fun htmlReportEscapesHostileScriptTags() {
+        val finding = com.ambry.nhcommander.model.Finding(
+            fingerprint = "test-fp",
+            ruleId = "TEST-XSS",
+            title = "<script>alert(1)</script>",
+            severity = Severity.HIGH,
+            category = "Test",
+            asset = "host:<script>",
+            evidence = "evidence",
+            whatItChecks = "Checks escaping",
+            riskContext = "Risk",
+            remediation = "Fix",
+            safeRollback = "Undo",
+            sourceTool = "test",
+        )
+        val html = AssessmentPipeline.exportHtml(
+            generatedUtc = "2026-12-22T00:00:00Z",
+            readiness = FixtureCommandExecutor.defaultDemoReadiness(),
+            stages = emptyList(),
+            metrics = com.ambry.nhcommander.model.PipelineMetrics(),
+            findings = listOf(finding),
+            scopeTag = "WARN_UNVERIFIED_SCOPE",
+        )
+        assertTrue(html.contains("&lt;script&gt;alert(1)&lt;/script&gt;"))
+        assertTrue(!html.contains("<script>alert(1)</script>"))
+        assertTrue(html.contains("WARN_UNVERIFIED_SCOPE"))
+    }
 }
