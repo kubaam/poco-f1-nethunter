@@ -2,8 +2,20 @@
 
 [![CI](https://github.com/kubaam/poco-f1-nethunter/actions/workflows/ci.yml/badge.svg)](https://github.com/kubaam/poco-f1-nethunter/actions/workflows/ci.yml)
 [![Release](https://github.com/kubaam/poco-f1-nethunter/actions/workflows/release.yml/badge.svg)](https://github.com/kubaam/poco-f1-nethunter/actions/workflows/release.yml)
+[![Latest release](https://img.shields.io/github/v/release/kubaam/poco-f1-nethunter?label=NH%20Commander)](https://github.com/kubaam/poco-f1-nethunter/releases/latest)
+[![Stars](https://img.shields.io/github/stars/kubaam/poco-f1-nethunter?style=flat)](https://github.com/kubaam/poco-f1-nethunter/stargazers)
 
 **NH Commander** is a standalone, defensive-first Android security assessment & device-readiness workbench (`com.ambry.nhcommander`) evolved from `kubaam/poco-f1-nethunter`. It combines a zero-CLI Material 3 / Jetpack Compose Android APK, a loopback-hardened companion web panel (`nh-panel/`), a read-only/dry-run UFS GPT storage auditor (`gpt/fix_gpt.py`), idempotent device readiness scripts (`postinstall/`), and a scripted on-device verification harness (`scripts/verify-device.{sh,ps1}`).
+
+> **Legal:** this repo is for your own authorized security testing only. Attacking networks or
+> devices you don't own or have written permission to test is illegal.
+>
+> **Flashing risk — read before you start.** Unlocking the bootloader, repartitioning the GPT,
+> flashing a custom kernel and disabling encryption **erase all data** and can hard-brick the
+> phone if a step goes wrong. Every script here is specific to the Poco F1 (beryllium) on the
+> exact firmware, ROM and tool versions pinned in [`STATUS.md`](STATUS.md) — do not run them
+> blindly on another device or build. Keep a full backup and a tested recovery path. You do this
+> entirely at your own risk.
 
 > **Strict White-Hat & Lab-Scoped Policy:** Every module enforces explicit target allowlists, dry-run previews, permission pre-checks, and UTC audit logs. Exploit payloads, credential crackers, rogue AP / deauth floods, and evasion tooling are explicitly excluded. See [RESPONSIBLE_USE.md](RESPONSIBLE_USE.md) and [SECURITY.md](SECURITY.md).
 
