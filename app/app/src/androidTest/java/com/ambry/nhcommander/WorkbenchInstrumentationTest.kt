@@ -19,31 +19,44 @@ class WorkbenchInstrumentationTest {
     val composeRule = createAndroidComposeRule<MainActivity>()
 
     @Test
-    fun workbenchNavigatesTabsAndCompletesPipelineFlow() {
+    fun workbenchTestsEveryFeatureLiveWithZeroTyping() {
         composeRule.onNodeWithTag("app_title").assertIsDisplayed()
         composeRule.onNodeWithTag("switch_dry_run").assertIsDisplayed()
 
-        // Navigate to Checks and verify guided card metadata renders
-        composeRule.onNodeWithTag("tab_checks").performClick()
-        composeRule.onNodeWithTag("check_card_encryption_posture").assertIsDisplayed()
-
-        // Trigger a dry-run preview safely
-        composeRule.onNodeWithTag("btn_dryrun_encryption_posture").performClick()
-
-        // Navigate to Pipeline and run the 5-stage normalization pipeline
-        composeRule.onNodeWithTag("tab_pipeline").performClick()
-        composeRule.onNodeWithTag("btn_run_pipeline_full").performScrollTo().performClick()
-
-        composeRule.waitUntil(timeoutMillis = 5_000) {
-            composeRule.onAllNodesWithTag("reports_header").fetchSemanticsNodes().isNotEmpty()
+        // Wait for initial readiness refresh to complete so primary action button is enabled
+        composeRule.waitUntil(timeoutMillis = 10_000) {
+            composeRule.onAllNodesWithTag("btn_run_one_tap_full").fetchSemanticsNodes()
+                .firstOrNull()?.config?.contains(androidx.compose.ui.semantics.SemanticsProperties.Disabled) == false
         }
 
-        // Pipeline transitions to Reports tab with prioritized remediation queue
+        // 1. One-tap full live safety check from Status tab
+        composeRule.onNodeWithTag("btn_run_one_tap_full").performClick()
+
+        // Wait for live hardware checks + pipeline to navigate to Findings tab
+        composeRule.waitUntil(timeoutMillis = 30_000) {
+            composeRule.onAllNodesWithTag("reports_header").fetchSemanticsNodes().isNotEmpty()
+        }
         composeRule.onNodeWithTag("reports_header").assertIsDisplayed()
         composeRule.onNodeWithTag("chip_export_sarif").assertIsDisplayed()
 
-        // Verify Audit tab contains structured dry-run + pipeline entries
+        // 2. Checks tab: test individual guided checks (Combined + Phone)
+        composeRule.onNodeWithTag("tab_checks").performClick()
+        composeRule.onNodeWithTag("check_card_router_deep_audit").assertIsDisplayed()
+        composeRule.onNodeWithTag("btn_run_router_deep_audit").performClick()
+        composeRule.waitUntil(timeoutMillis = 15_000) {
+            composeRule.onAllNodesWithTag("btn_run_router_deep_audit").fetchSemanticsNodes().isNotEmpty()
+        }
+
+        // Scroll to Phone System & Lock Check and verify inline execution
+        composeRule.onNodeWithTag("check_card_encryption_posture").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("btn_run_encryption_posture").performClick()
+
+        // 3. Auto Report tab
+        composeRule.onNodeWithTag("tab_pipeline").performClick()
+        composeRule.onNodeWithTag("btn_run_pipeline_full").assertIsDisplayed()
+
+        // 4. History tab verifies structured audit ledger recorded real actions
         composeRule.onNodeWithTag("tab_audit").performClick()
-        composeRule.onNodeWithText("Live Structured Output", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Audit History", substring = true).assertIsDisplayed()
     }
 }

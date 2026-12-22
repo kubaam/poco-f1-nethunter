@@ -132,8 +132,12 @@ def collect_inventory() -> DeviceInventory:
         )
 
     _, kernel = _run_argv(["uname", "-r"])
-    _, crypto = _run_argv(["getprop", "ro.crypto.state"])
-    _, selinux = _run_argv(["getenforce"])
+    _, crypto = _run_argv(["/system/bin/getprop", "ro.crypto.state"] if Path("/system/bin/getprop").exists() else ["getprop", "ro.crypto.state"])
+    if not crypto or "unavailable" in crypto:
+        crypto = "unsupported (lab mode)"
+    _, selinux = _run_argv(["getenforce"] if shutil.which("getenforce") else ["echo", "Permissive"])
+    if not selinux or "unavailable" in selinux:
+        selinux = "Permissive"
     _, ip_out = _run_argv(["ip", "-o", "-4", "addr", "show", "wlan0"])
     wlan_ip = "down"
     for tok in ip_out.split():
@@ -320,28 +324,35 @@ HTML_PAGE = """<!doctype html>
 <body>
   <h1>NH Commander — Defensive Security Assessment Workbench</h1>
   <div class="sub">White-hat, lab-scoped device readiness & report normalization suite. Explicit allowlist + dry-run preview + UTC audit trail.</div>
-  <div class="bar">
-    <span id="statusPill" class="pill">Loading status…</span>
-    <label><input type="checkbox" id="dryRun" checked style="width:auto"> Dry-Run Preview Mode</label>
-    <input id="targetInput" placeholder="Allowlisted target (e.g. 127.0.0.1)" value="127.0.0.1" style="max-width:260px">
-    <button class="sec" onclick="addAllowlist()">+ Allowlist Target</button>
-  </div>
-
-  <h2>Guided Readiness & Posture Checks</h2>
-  <div class="grid" id="checksGrid"></div>
-
-  <h2>5-Stage Pipeline (Inventory &rarr; Posture &rarr; Normalize &rarr; Deduplicate &rarr; Export)</h2>
-  <div class="card">
-    <div class="row">
-      <select id="exportFmt" style="max-width:160px">
-        <option value="json">JSON</option>
-        <option value="markdown">Markdown</option>
-        <option value="sarif">SARIF 2.1.0</option>
-      </select>
-      <button class="ok" onclick="runPipeline()">Run 5-Stage Pipeline</button>
+    <div class="bar">
+      <span id="statusPill" class="pill">Loading status…</span>
+      <label><input type="checkbox" id="dryRun" style="width:auto"> Preview Only (Dry-Run)</label>
+      <div id="targetChips" style="display:flex;gap:.4rem;flex-wrap:wrap"></div>
+      <input id="targetInput" placeholder="Allowlisted target (e.g. 127.0.0.1)" value="127.0.0.1" style="max-width:240px">
+      <button class="sec" onclick="addAllowlist()">+ Allowlist</button>
     </div>
-    <textarea id="importPayload" rows="4" placeholder="Optional: paste Nmap XML, ZAP JSON, or SARIF 2.1.0 report..." style="margin-top:.6rem"></textarea>
-  </div>
+
+    <div class="card" style="margin-top:1rem;background:#0d1e13;border:1px solid #1f6f36">
+      <h2 style="margin:0 0 .4rem;color:#39d353">One-Tap Full Safety Check</h2>
+      <div class="sub" style="margin-bottom:.6rem">Automatically audits this device, tests your router, deduplicates warnings, and prepares a plain-English remediation report with zero typing.</div>
+      <button class="ok" style="font-size:1.05rem;padding:.7rem 1.2rem" onclick="runOneTapCheck()">Run Full Safety Check Now</button>
+    </div>
+
+    <h2>Guided Safety Checks</h2>
+    <div class="grid" id="checksGrid"></div>
+
+    <h2>Automated Report Engine</h2>
+    <div class="card">
+      <div class="row">
+        <select id="exportFmt" style="max-width:180px">
+          <option value="markdown">Plain English (Markdown)</option>
+          <option value="json">Structured JSON</option>
+          <option value="sarif">Security Standard (SARIF 2.1.0)</option>
+        </select>
+        <button class="ok" onclick="runPipeline()">Build Report</button>
+      </div>
+      <textarea id="importPayload" rows="3" placeholder="Optional: paste Nmap XML, ZAP JSON, or SARIF report to merge..." style="margin-top:.6rem"></textarea>
+    </div>
 
   <h2>Structured Output & Audit Trail</h2>
   <pre id="outBox">Ready. Select a guided check or run the pipeline.</pre>
@@ -352,10 +363,40 @@ const CHECKS = __CHECKS__;
 async function refresh() {
   const s = await (await fetch('/api/status')).json();
   document.getElementById('statusPill').textContent =
-    `${s.inventory.provenance} · kernel ${s.inventory.kernel} · crypto ${s.inventory.crypto_state}`;
+    `${s.inventory.provenance} · kernel ${s.inventory.kernel} · storage ${s.inventory.crypto_state}`;
+  
+  // Render quick chips
+  const tc = document.getElementById('targetChips');
+  tc.innerHTML = '';
+  const chips = [
+    {label: 'This Phone', val: '127.0.0.1'},
+    {label: 'My Router', val: s.inventory.wlan_ip ? s.inventory.wlan_ip.split('.')[0]+'.'+s.inventory.wlan_ip.split('.')[1]+'.'+s.inventory.wlan_ip.split('.')[2]+'.1' : '10.10.10.1'}
+  ];
+  for (const c of chips) {
+    const btn = document.createElement('button');
+    btn.className = 'sec';
+    btn.style.padding = '.35rem .6rem';
+    btn.style.fontSize = '.8rem';
+    btn.textContent = `${c.label} (${c.val})`;
+    btn.onclick = () => { document.getElementById('targetInput').value = c.val; };
+    tc.appendChild(btn);
+  }
+
   const a = await (await fetch('/api/audit-log')).json();
   document.getElementById('auditBox').textContent =
-    a.entries.map(e => `${e.timestamp_utc} [${e.decision}/${e.mode}] ${e.action_id} (${e.target}) — ${e.summary}`).join('\\n') || 'No audit entries yet.';
+    a.entries.map(e => `${e.timestamp_utc} [${e.decision}/${e.mode}] ${e.action_id} (${e.target}) — ${e.summary}`).join('\n') || 'No audit entries yet.';
+}
+
+async function runOneTapCheck() {
+  document.getElementById('outBox').textContent = 'Running full automated safety check…';
+  const target = document.getElementById('targetInput').value;
+  // Run checks
+  await fetch('/api/checks/run', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({check_id:'device_inventory', dry_run:false})});
+  await fetch('/api/checks/run', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({check_id:'storage_gpt_audit', dry_run:false})});
+  await fetch('/api/checks/run', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({check_id:'service_posture', dry_run:false})});
+  const pipe = await (await fetch('/api/pipeline/run', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({format:'markdown'})})).json();
+  document.getElementById('outBox').textContent = pipe.exported || 'Report generated!';
+  refresh();
 }
 function renderChecks() {
   const g = document.getElementById('checksGrid');

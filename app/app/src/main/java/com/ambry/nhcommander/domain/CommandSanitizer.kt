@@ -19,13 +19,26 @@ object CommandSanitizer {
     fun buildReadOnlyTlsProbe(target: String, port: Int = 443): String {
         val cleanPort = sanitizePort(port) ?: 443
         val hostOnly = target.substringBefore("/")
-        return "echo | openssl s_client -connect ${shq("$hostOnly:$cleanPort")} " +
-            "-servername ${shq(hostOnly)} 2>/dev/null | " +
-            "openssl x509 -noout -subject -issuer -dates 2>/dev/null || " +
-            "echo '[*] openssl TLS endpoint unreachable or no certificate returned'"
+        return "timeout 4 openssl s_client -connect ${shq("$hostOnly:$cleanPort")} " +
+            "-servername ${shq(hostOnly)} </dev/null 2>&1 | head -n 25 || true"
     }
 
     fun buildReadOnlyServiceScan(target: String): String {
-        return "nmap -sT -sV --top-ports 50 -Pn -T3 ${shq(target)} -oG -"
+        return "nmap -sT --top-ports 25 -Pn -T4 --host-timeout 6s ${shq(target)} -oG -"
+    }
+
+    fun buildLanDiscovery(subnet: String): String {
+        return "nmap -sn -T4 --host-timeout 6s ${shq(subnet)} -oG -; echo '---ARP---'; ip neigh show 2>/dev/null || true"
+    }
+
+    fun buildHttpHeadersAudit(target: String): String {
+        val hostOnly = target.substringBefore("/")
+        return "curl -sI --max-time 4 ${shq("http://$hostOnly")} 2>&1 || " +
+            "curl -skI --max-time 4 ${shq("https://$hostOnly")} 2>&1 || echo 'HTTP_UNREACHABLE'"
+    }
+
+    fun buildDnsAudit(): String {
+        return "echo '---RESOLV---'; cat /etc/resolv.conf 2>/dev/null || true; " +
+            "echo '---LOOKUP---'; getent hosts example.com 2>&1 || dig +time=2 +tries=1 example.com +short 2>&1 || true"
     }
 }

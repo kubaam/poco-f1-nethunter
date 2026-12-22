@@ -11,9 +11,21 @@ android {
         applicationId = "com.ambry.nhcommander"
         minSdk = 26
         targetSdk = 34
-        versionCode = 2
-        versionName = "2.0.0-defensive"
+        versionCode = 3
+        versionName = "2.1.0-defensive"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+
+    signingConfigs {
+        create("releaseSigning") {
+            val keystorePath = System.getenv("RELEASE_STORE_FILE")
+            if (!keystorePath.isNullOrBlank() && file(keystorePath).exists()) {
+                storeFile = file(keystorePath)
+                storePassword = System.getenv("RELEASE_STORE_PASSWORD") ?: ""
+                keyAlias = System.getenv("RELEASE_KEY_ALIAS") ?: ""
+                keyPassword = System.getenv("RELEASE_KEY_PASSWORD") ?: ""
+            }
+        }
     }
 
     buildTypes {
@@ -21,7 +33,14 @@ android {
             isMinifyEnabled = false
         }
         release {
+            isDebuggable = false
             isMinifyEnabled = false
+            val customKeystore = System.getenv("RELEASE_STORE_FILE")
+            signingConfig = if (!customKeystore.isNullOrBlank() && file(customKeystore).exists()) {
+                signingConfigs.getByName("releaseSigning")
+            } else {
+                signingConfigs.getByName("debug")
+            }
         }
     }
 

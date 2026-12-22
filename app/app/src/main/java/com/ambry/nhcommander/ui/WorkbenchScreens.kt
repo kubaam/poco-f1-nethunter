@@ -21,16 +21,17 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -50,6 +51,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
@@ -61,12 +63,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.ambry.nhcommander.model.AdapterStatus
 import com.ambry.nhcommander.model.AuditDecision
+import com.ambry.nhcommander.model.DiscoveredDevice
 import com.ambry.nhcommander.model.ExportFormat
 import com.ambry.nhcommander.model.Finding
 import com.ambry.nhcommander.model.GuidedCheck
-import com.ambry.nhcommander.model.Provenance
+import com.ambry.nhcommander.model.QuickTargetChip
 import com.ambry.nhcommander.model.Severity
 import com.ambry.nhcommander.model.WorkbenchTab
 import com.ambry.nhcommander.model.WorkbenchUiState
@@ -77,6 +79,7 @@ import com.ambry.nhcommander.ui.theme.NhRed
 import java.io.File
 
 private val MONO = FontFamily.Monospace
+private val CATEGORIES = listOf("All", "Combined", "Network", "Wi-Fi", "Web & DNS", "Phone")
 
 @Composable
 fun WorkbenchApp(viewModel: WorkbenchViewModel) {
@@ -84,12 +87,15 @@ fun WorkbenchApp(viewModel: WorkbenchViewModel) {
     WorkbenchScaffold(
         state = state,
         onSelectTab = viewModel::selectTab,
+        onSelectCategory = viewModel::setCheckCategoryFilter,
         onToggleDryRun = viewModel::toggleDryRun,
         onToggleDemoFixture = viewModel::toggleDemoFixtureMode,
         onRefresh = viewModel::refreshAll,
-        onTargetInputChange = viewModel::updateTargetInput,
+        onSelectQuickTarget = viewModel::selectQuickTarget,
+        onSelectDiscoveredDevice = viewModel::selectDiscoveredDevice,
+        onToggleCustomTargetDialog = viewModel::toggleCustomTargetDialog,
         onAddAllowlist = viewModel::addAllowlistTarget,
-        onRemoveAllowlist = viewModel::removeAllowlistTarget,
+        onRunOneTapFull = viewModel::runOneTapFullAssessment,
         onRunCheck = viewModel::executeGuidedCheck,
         onStop = viewModel::stopActiveCommand,
         onImportedTextChange = viewModel::updateImportedReport,
@@ -108,12 +114,15 @@ fun WorkbenchApp(viewModel: WorkbenchViewModel) {
 fun WorkbenchScaffold(
     state: WorkbenchUiState,
     onSelectTab: (WorkbenchTab) -> Unit,
+    onSelectCategory: (String) -> Unit,
     onToggleDryRun: (Boolean) -> Unit,
     onToggleDemoFixture: (Boolean) -> Unit,
     onRefresh: () -> Unit,
-    onTargetInputChange: (String) -> Unit,
+    onSelectQuickTarget: (QuickTargetChip) -> Unit,
+    onSelectDiscoveredDevice: (DiscoveredDevice) -> Unit,
+    onToggleCustomTargetDialog: (Boolean) -> Unit,
     onAddAllowlist: (String, String) -> Unit,
-    onRemoveAllowlist: (String) -> Unit,
+    onRunOneTapFull: () -> Unit,
     onRunCheck: (GuidedCheck, Boolean?) -> Unit,
     onStop: () -> Unit,
     onImportedTextChange: (String) -> Unit,
@@ -143,10 +152,11 @@ fun WorkbenchScaffold(
                             modifier = Modifier.testTag("app_title"),
                         )
                         Text(
-                            "Defensive Workbench · ${state.readiness.provenance.badge}",
+                            state.liveStatusHeadline,
                             color = cs.primary,
-                            fontFamily = MONO,
-                            fontSize = 11.sp,
+                            fontSize = 11.5.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                 },
@@ -164,7 +174,7 @@ fun WorkbenchScaffold(
                         onClick = { onToggleHelp(true) },
                         modifier = Modifier.testTag("help_button"),
                     ) {
-                        Text("Policy", color = cs.secondary)
+                        Text("Safety Guide", color = cs.secondary)
                     }
                 },
             )
@@ -177,14 +187,7 @@ fun WorkbenchScaffold(
                         onClick = { onSelectTab(tab) },
                         modifier = Modifier.testTag("tab_${tab.name.lowercase()}"),
                         icon = {
-                            val badge = when (tab) {
-                                WorkbenchTab.READINESS -> "DEV"
-                                WorkbenchTab.CHECKS -> "CHK"
-                                WorkbenchTab.PIPELINE -> "PIP"
-                                WorkbenchTab.REPORTS -> "RPT"
-                                WorkbenchTab.AUDIT -> "LOG"
-                            }
-                            Text(badge, fontFamily = MONO, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            Text(tab.shortBadge, fontFamily = MONO, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                         },
                         label = { Text(tab.title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 11.sp) },
                     )
@@ -196,14 +199,22 @@ fun WorkbenchScaffold(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(pad)
-                .padding(horizontal = 12.dp, vertical = 8.dp),
+                .padding(horizontal = 12.dp, vertical = 6.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            GuardrailStrip(
+            EasyControlBar(
                 state = state,
                 onToggleDryRun = onToggleDryRun,
                 onToggleDemoFixture = onToggleDemoFixture,
             )
+
+            if (state.busy && state.progressFraction > 0f) {
+                LinearProgressIndicator(
+                    progress = { state.progressFraction },
+                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(4.dp)),
+                    color = cs.primary,
+                )
+            }
 
             state.bannerMessage?.let { msg ->
                 Box(
@@ -219,32 +230,39 @@ fun WorkbenchScaffold(
 
             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                 when (state.activeTab) {
-                    WorkbenchTab.READINESS -> ReadinessTab(
+                    WorkbenchTab.READINESS -> EasyReadinessTab(
                         state = state,
                         onRefresh = onRefresh,
-                        onTargetInputChange = onTargetInputChange,
-                        onAddAllowlist = onAddAllowlist,
-                        onRemoveAllowlist = onRemoveAllowlist,
+                        onSelectQuickTarget = onSelectQuickTarget,
+                        onSelectDiscoveredDevice = onSelectDiscoveredDevice,
+                        onRunOneTapFull = onRunOneTapFull,
+                        onRunCheck = onRunCheck,
+                        onOpenCustomDialog = { onToggleCustomTargetDialog(true) },
+                        onOpenChecksTab = { onSelectTab(WorkbenchTab.CHECKS) },
                     )
-                    WorkbenchTab.CHECKS -> ChecksTab(
+                    WorkbenchTab.CHECKS -> EasyChecksTab(
                         state = state,
-                        onTargetInputChange = onTargetInputChange,
+                        onSelectCategory = onSelectCategory,
+                        onSelectQuickTarget = onSelectQuickTarget,
+                        onSelectDiscoveredDevice = onSelectDiscoveredDevice,
+                        onOpenCustomDialog = { onToggleCustomTargetDialog(true) },
                         onRunCheck = onRunCheck,
                     )
-                    WorkbenchTab.PIPELINE -> PipelineTab(
+                    WorkbenchTab.PIPELINE -> EasyPipelineTab(
                         state = state,
-                        onImportedTextChange = onImportedTextChange,
-                        onLoadSamplePreset = onLoadSamplePreset,
+                        onRunOneTapFull = onRunOneTapFull,
                         onRunPipeline = onRunPipeline,
+                        onLoadSamplePreset = onLoadSamplePreset,
+                        onImportedTextChange = onImportedTextChange,
                     )
-                    WorkbenchTab.REPORTS -> ReportsTab(
+                    WorkbenchTab.REPORTS -> EasyReportsTab(
                         state = state,
                         onSeverityFilter = onSeverityFilter,
                         onSelectExportFormat = onSelectExportFormat,
                         onCurrentExportPayload = onCurrentExportPayload,
                         onGoToPipeline = { onSelectTab(WorkbenchTab.PIPELINE) },
                     )
-                    WorkbenchTab.AUDIT -> AuditTab(
+                    WorkbenchTab.AUDIT -> EasyAuditTab(
                         state = state,
                         onClearLog = onClearLog,
                     )
@@ -253,29 +271,37 @@ fun WorkbenchScaffold(
         }
     }
 
+    if (state.showCustomTargetDialog) {
+        CustomTargetDialog(
+            currentTarget = state.targetInput,
+            onDismiss = { onToggleCustomTargetDialog(false) },
+            onAdd = onAddAllowlist,
+        )
+    }
+
     if (state.showHelpSheet) {
         AlertDialog(
             onDismissRequest = { onToggleHelp(false) },
-            title = { Text("Defensive Scope & Responsible Use") },
+            title = { Text("Plain-English Safety Guide") },
             text = {
                 Text(
-                    "NH Commander is strictly white-hat and lab-scoped:\n\n" +
-                        "1. Explicit Allowlist: Target-scoped checks validate IP/CIDR/hostname before building commands.\n" +
-                        "2. Dry-Run Default: Preview exact commands and safe rollbacks before running live checks.\n" +
-                        "3. No Offensive Payloads: Exploit builders, deauth floods, and password crackers are excluded.\n" +
-                        "4. Structured Audit Trail: Every preview, block, execution, and export is logged with UTC timestamps.",
+                    "NH Commander makes security auditing easy for everyone:\n\n" +
+                        "1. Zero Typing: Tap 'Run Full Safety Check Now' or pick your Router/Wi-Fi chip.\n" +
+                        "2. Safe & Read-Only: Every check only inspects settings or standard ports — it never attacks or breaks devices.\n" +
+                        "3. Security Score (0-100): Shows how safe your phone and Wi-Fi router are right now.\n" +
+                        "4. Preview Mode: Turn 'Preview Only' ON if you want to see the command without running it.",
                     fontSize = 13.sp,
                 )
             },
             confirmButton = {
-                Button(onClick = { onToggleHelp(false) }) { Text("Understood") }
+                Button(onClick = { onToggleHelp(false) }) { Text("Got it") }
             },
         )
     }
 }
 
 @Composable
-private fun GuardrailStrip(
+private fun EasyControlBar(
     state: WorkbenchUiState,
     onToggleDryRun: (Boolean) -> Unit,
     onToggleDemoFixture: (Boolean) -> Unit,
@@ -285,12 +311,17 @@ private fun GuardrailStrip(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 8.dp),
+                .padding(horizontal = 12.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Dry-Run", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                Text(
+                    if (state.dryRunMode) "Preview Only" else "Live Mode",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (state.dryRunMode) NhAmber else NhGreen,
+                )
                 Spacer(Modifier.width(6.dp))
                 Switch(
                     checked = state.dryRunMode,
@@ -299,7 +330,7 @@ private fun GuardrailStrip(
                 )
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Demo Fixture", fontSize = 12.sp, color = cs.onSurfaceVariant)
+                Text("Demo Mode", fontSize = 11.5.sp, color = cs.onSurfaceVariant)
                 Spacer(Modifier.width(6.dp))
                 Switch(
                     checked = state.demoFixtureMode,
@@ -313,16 +344,28 @@ private fun GuardrailStrip(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ReadinessTab(
+private fun EasyReadinessTab(
     state: WorkbenchUiState,
     onRefresh: () -> Unit,
-    onTargetInputChange: (String) -> Unit,
-    onAddAllowlist: (String, String) -> Unit,
-    onRemoveAllowlist: (String) -> Unit,
+    onSelectQuickTarget: (QuickTargetChip) -> Unit,
+    onSelectDiscoveredDevice: (DiscoveredDevice) -> Unit,
+    onRunOneTapFull: () -> Unit,
+    onRunCheck: (GuidedCheck, Boolean?) -> Unit,
+    onOpenCustomDialog: () -> Unit,
+    onOpenChecksTab: () -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
     val r = state.readiness
-    var labelInput by remember { mutableStateOf("lab-host") }
+    val scoreColor = when {
+        state.securityScore >= 80 -> NhGreen
+        state.securityScore >= 50 -> NhAmber
+        else -> NhRed
+    }
+    val scoreVerdict = when {
+        state.securityScore >= 80 -> "Looking Good — low risk detected"
+        state.securityScore >= 50 -> "Fair — a few simple fixes recommended"
+        else -> "Action Needed — check Findings tab"
+    }
 
     Column(
         modifier = Modifier
@@ -330,261 +373,162 @@ private fun ReadinessTab(
             .verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
+        // Hero Gradient Card + Security Score
         ElevatedCard(modifier = Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(
+                        Brush.verticalGradient(listOf(cs.primaryContainer, cs.surface))
+                    )
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 Row(
                     Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text("Device & Kernel Posture", fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                    OutlinedButton(onClick = onRefresh, modifier = Modifier.testTag("btn_refresh_readiness")) {
-                        Text("Refresh")
+                    Column(Modifier.weight(1f)) {
+                        Text("Check Everything", fontWeight = FontWeight.Bold, fontSize = 18.sp, color = cs.onPrimaryContainer)
+                        Text(scoreVerdict, fontSize = 12.sp, color = scoreColor, fontWeight = FontWeight.SemiBold)
                     }
-                }
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    StatusChip("kernel: ${r.kernel.substringBefore("-")}", cs.primary)
-                    StatusChip("crypto: ${r.cryptoState}", if (r.cryptoState == "encrypted") NhGreen else NhAmber)
-                    StatusChip("selinux: ${r.selinuxMode}", if (r.selinuxMode.equals("Enforcing", true)) NhGreen else NhAmber)
-                    StatusChip("root: ${r.rootAvailable ?: "checking"}", if (r.rootAvailable == true) NhGreen else NhBlue)
-                    StatusChip("chroot: ${if (r.chrootPresent) "ready" else "absent"}", if (r.chrootPresent) NhGreen else NhAmber)
-                    StatusChip("wlan0: ${r.wlanIp}", cs.secondary)
-                }
-                if (r.services.isNotEmpty()) {
-                    Text("Core Services", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(cs.surface)
+                            .border(1.5.dp, scoreColor, RoundedCornerShape(14.dp))
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                        contentAlignment = Alignment.Center,
                     ) {
-                        r.services.forEach { (svc, up) ->
-                            StatusChip("${if (up) "UP" else "DOWN"} $svc", if (up) NhGreen else cs.onSurfaceVariant)
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text("${state.securityScore}", fontWeight = FontWeight.Bold, fontSize = 20.sp, color = scoreColor)
+                            Text("SCORE", fontSize = 9.sp, color = cs.onSurfaceVariant)
                         }
                     }
                 }
+                Text(
+                    "One tap tests your phone's security, nearby Wi-Fi, router open ports, and web protections — zero typing.",
+                    fontSize = 12.5.sp,
+                    color = cs.onSurface,
+                )
+                Button(
+                    onClick = onRunOneTapFull,
+                    modifier = Modifier.fillMaxWidth().testTag("btn_run_one_tap_full"),
+                    colors = ButtonDefaults.buttonColors(containerColor = cs.primary, contentColor = cs.onPrimary),
+                ) {
+                    Text(if (state.busy) "Scanning…" else "Run Full Safety Check Now", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    state.checks.find { it.id == "lan_device_discovery" }?.let { disc ->
+                        OutlinedButton(
+                            onClick = { onRunCheck(disc, null) },
+                            enabled = !state.busy,
+                            modifier = Modifier.weight(1f).testTag("btn_home_discover_wifi"),
+                        ) { Text("Find Wi-Fi Devices", fontSize = 12.sp) }
+                    }
+                    OutlinedButton(
+                        onClick = onOpenChecksTab,
+                        modifier = Modifier.weight(1f),
+                    ) { Text("All 11 Checks", fontSize = 12.sp) }
+                }
             }
         }
 
+        // Quick Tap-Only Target Selector + Discovered Devices
         ElevatedCard(modifier = Modifier.fillMaxWidth()) {
             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Explicit Target Allowlist", fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                Text(
-                    "Active network/TLS checks only run against targets listed here (IP, CIDR, or hostname).",
-                    color = cs.onSurfaceVariant,
-                    fontSize = 12.sp,
-                )
-                OutlinedTextField(
-                    value = state.targetInput,
-                    onValueChange = onTargetInputChange,
-                    label = { Text("IP / CIDR / Hostname") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth().testTag("input_allowlist_target"),
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedTextField(
-                        value = labelInput,
-                        onValueChange = { labelInput = it },
-                        label = { Text("Label") },
-                        singleLine = true,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Button(
-                        onClick = { onAddAllowlist(state.targetInput, labelInput) },
-                        modifier = Modifier.testTag("btn_add_allowlist"),
-                    ) { Text("Allowlist") }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text("Device to Check (Tap Only)", fontWeight = FontWeight.Bold, fontSize = 14.5.sp)
+                    TextButton(onClick = onOpenCustomDialog) { Text("+ Custom IP", fontSize = 12.sp) }
                 }
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    state.allowlist.forEach { entry ->
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    state.quickTargets.forEach { chip ->
                         FilterChip(
-                            selected = true,
-                            onClick = { onRemoveAllowlist(entry.value) },
-                            label = { Text("${entry.value} ×", fontFamily = MONO, fontSize = 11.sp) },
+                            selected = state.targetInput == chip.value,
+                            onClick = { onSelectQuickTarget(chip) },
+                            label = { Text("${chip.label} (${chip.value})", fontSize = 11.5.sp) },
                         )
                     }
                 }
-            }
-        }
-
-        ElevatedCard(modifier = Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Pinned Optional Adapters", fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                Text(
-                    "External tools use pinned versions + SHA-256 verification and degrade cleanly when absent.",
-                    color = cs.onSurfaceVariant,
-                    fontSize = 12.sp,
-                )
-                state.adapters.forEach { ad -> AdapterRow(ad) }
-            }
-        }
-    }
-}
-
-@Composable
-private fun AdapterRow(ad: AdapterStatus) {
-    val cs = MaterialTheme.colorScheme
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
-            .background(cs.surfaceVariant)
-            .padding(10.dp),
-        verticalArrangement = Arrangement.spacedBy(3.dp),
-    ) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text("${ad.spec.name} v${ad.spec.version}", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-            Text(ad.stateLabel, fontFamily = MONO, fontSize = 11.sp, color = if (ad.binaryFound) NhGreen else NhAmber)
-        }
-        Text("Fallback: ${ad.spec.fallbackBehavior}", color = cs.onSurfaceVariant, fontSize = 11.5.sp)
-    }
-}
-
-@Composable
-private fun ChecksTab(
-    state: WorkbenchUiState,
-    onTargetInputChange: (String) -> Unit,
-    onRunCheck: (GuidedCheck, Boolean?) -> Unit,
-) {
-    val cs = MaterialTheme.colorScheme
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        item {
-            OutlinedTextField(
-                value = state.targetInput,
-                onValueChange = onTargetInputChange,
-                label = { Text("Target for allowlisted checks") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth().testTag("input_check_target"),
-            )
-        }
-        items(state.checks, key = { it.id }) { check ->
-            ElevatedCard(modifier = Modifier.fillMaxWidth().testTag("check_card_${check.id}")) {
-                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text(check.title, fontWeight = FontWeight.Bold, fontSize = 15.sp, modifier = Modifier.weight(1f))
-                        StatusChip(check.capability.label, cs.secondary)
-                    }
-                    Text("What it checks: ${check.whatItChecks}", fontSize = 12.sp, color = cs.onSurface)
-                    Text("Risk context: ${check.riskContext}", fontSize = 12.sp, color = cs.onSurfaceVariant)
-                    Text("Safe rollback: ${check.safeRollback}", fontSize = 12.sp, color = NhGreen)
-                    Text(
-                        check.commandPreview,
-                        fontFamily = MONO,
-                        fontSize = 11.sp,
-                        color = cs.onSurfaceVariant,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(Color(0xFF06090D))
-                            .padding(8.dp),
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(
-                            onClick = { onRunCheck(check, true) },
-                            modifier = Modifier.weight(1f).testTag("btn_dryrun_${check.id}"),
-                        ) { Text("Preview Dry-Run") }
-                        Button(
-                            onClick = { onRunCheck(check, null) },
-                            modifier = Modifier.weight(1f).testTag("btn_run_${check.id}"),
-                        ) { Text(if (state.dryRunMode) "Run (Dry)" else "Run Live") }
-                    }
-                }
-            }
-        }
-        if (state.wifiInventory.isNotEmpty()) {
-            item {
-                ElevatedCard(modifier = Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text("Passive Wireless Posture (${state.wifiInventory.size} APs)", fontWeight = FontWeight.Bold)
-                        state.wifiInventory.forEach { ap ->
-                            Text(
-                                "${ap.ssid} · ch ${ap.channel} · ${ap.signal} · ${ap.securityPosture}",
-                                fontFamily = MONO,
-                                fontSize = 11.5.sp,
-                                color = if (ap.legacyRisk) NhAmber else NhGreen,
+                if (state.discoveredDevices.isNotEmpty()) {
+                    Text("Devices found on your Wi-Fi (${state.discoveredDevices.size}) — tap to select:", fontSize = 12.sp, color = cs.primary)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        state.discoveredDevices.take(12).forEach { dev ->
+                            FilterChip(
+                                selected = state.targetInput == dev.ip,
+                                onClick = { onSelectDiscoveredDevice(dev) },
+                                label = { Text("${dev.ip} · ${dev.label}", fontSize = 11.sp) },
                             )
                         }
                     }
                 }
             }
         }
-    }
-}
 
-@Composable
-private fun PipelineTab(
-    state: WorkbenchUiState,
-    onImportedTextChange: (String) -> Unit,
-    onLoadSamplePreset: (String) -> Unit,
-    onRunPipeline: (Boolean) -> Unit,
-) {
-    val cs = MaterialTheme.colorScheme
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        ElevatedCard(modifier = Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("5-Stage Assessment Pipeline", fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                Text(
-                    "inventory -> posture_audit -> normalize -> deduplicate -> prioritized export",
-                    fontFamily = MONO,
-                    fontSize = 11.5.sp,
-                    color = cs.primary,
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    OutlinedButton(onClick = { onLoadSamplePreset("nmap") }) { Text("Load Sample Nmap") }
-                    OutlinedButton(onClick = { onLoadSamplePreset("zap") }) { Text("Load Sample ZAP") }
-                    OutlinedButton(onClick = { onLoadSamplePreset("sarif") }) { Text("Load Sample SARIF") }
-                }
-                Text("Detected input format: ${state.importedFormatLabel}", fontSize = 12.sp, color = cs.secondary)
-                OutlinedTextField(
-                    value = state.importedReportText,
-                    onValueChange = onImportedTextChange,
-                    label = { Text("Imported Nmap XML / gnmap / OWASP ZAP JSON / SARIF 2.1.0") },
-                    minLines = 5,
-                    maxLines = 9,
-                    modifier = Modifier.fillMaxWidth().testTag("input_pipeline_report"),
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(
-                        onClick = { onRunPipeline(true) },
-                        modifier = Modifier.weight(1f).testTag("btn_run_pipeline_full"),
-                    ) { Text("Run Full Pipeline") }
-                    OutlinedButton(
-                        onClick = { onRunPipeline(false) },
-                        modifier = Modifier.weight(1f).testTag("btn_run_pipeline_device"),
-                    ) { Text("Device Posture Only") }
+        // Nearby Wi-Fi Networks (Real Live SSIDs)
+        if (state.wifiInventory.isNotEmpty()) {
+            ElevatedCard(modifier = Modifier.fillMaxWidth().testTag("home_wifi_card")) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text("Nearby Wi-Fi Networks (${state.wifiInventory.size})", fontWeight = FontWeight.Bold, fontSize = 14.5.sp)
+                        state.checks.find { it.id == "wifi_inventory" }?.let { wifiCheck ->
+                            TextButton(onClick = { onRunCheck(wifiCheck, null) }, enabled = !state.busy) {
+                                Text("Rescan", fontSize = 12.sp)
+                            }
+                        }
+                    }
+                    state.wifiInventory.take(8).forEach { net ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(cs.surfaceVariant)
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text(net.ssid, fontWeight = FontWeight.SemiBold, fontSize = 12.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text("Ch ${net.channel} · ${net.signal}", fontFamily = MONO, fontSize = 10.5.sp, color = cs.onSurfaceVariant)
+                            }
+                            StatusChip(net.securityPosture, if (net.legacyRisk) NhAmber else NhGreen)
+                        }
+                    }
                 }
             }
         }
 
-        state.pipelineResult?.let { res ->
-            ElevatedCard(modifier = Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(
-                        "Last Run: ${res.metrics.rawCount} raw -> ${res.metrics.deduplicatedCount} deduped (merged ${res.metrics.duplicatesMerged})",
-                        fontWeight = FontWeight.Bold,
-                        color = cs.primary,
-                    )
-                    res.stages.forEach { st ->
-                        Text(
-                            "[${st.status}] ${st.title}: in=${st.inputCount} out=${st.outputCount} — ${st.notes}",
-                            fontFamily = MONO,
-                            fontSize = 11.5.sp,
-                        )
+        // Phone Status & Auto-Setup Card
+        ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text("Phone & Tools Status", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                    OutlinedButton(onClick = onRefresh, modifier = Modifier.testTag("btn_refresh_readiness")) {
+                        Text("Refresh", fontSize = 12.sp)
                     }
+                }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    StatusChip("Storage: ${r.storageSummary}", NhGreen)
+                    StatusChip("Wi-Fi IP: ${r.wlanIp}", cs.secondary)
+                    StatusChip("Root: ${if (r.rootAvailable == true) "Ready" else "Limited"}", if (r.rootAvailable == true) NhGreen else NhAmber)
+                    StatusChip("Suite: ${if (r.chrootPresent) "Ready" else "Fallback"}", if (r.chrootPresent) NhGreen else NhAmber)
+                    StatusChip("Lock: ${if (r.cryptoState == "encrypted") "Encrypted" else "Lab Mode"}", if (r.cryptoState == "encrypted") NhGreen else NhAmber)
+                }
+                if (r.services.isNotEmpty()) {
+                    Text("Background Services:", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        r.services.forEach { (svc, up) ->
+                            StatusChip("${if (up) "ON" else "OFF"} $svc", if (up) NhGreen else cs.onSurfaceVariant)
+                        }
+                    }
+                }
+                state.checks.find { it.id == "auto_setup_tools" }?.let { setupCheck ->
+                    OutlinedButton(
+                        onClick = { onRunCheck(setupCheck, null) },
+                        enabled = !state.busy,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text("Auto-Verify & Start Services", fontSize = 12.5.sp) }
                 }
             }
         }
@@ -593,7 +537,289 @@ private fun PipelineTab(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ReportsTab(
+private fun EasyChecksTab(
+    state: WorkbenchUiState,
+    onSelectCategory: (String) -> Unit,
+    onSelectQuickTarget: (QuickTargetChip) -> Unit,
+    onSelectDiscoveredDevice: (DiscoveredDevice) -> Unit,
+    onOpenCustomDialog: () -> Unit,
+    onRunCheck: (GuidedCheck, Boolean?) -> Unit,
+) {
+    val cs = MaterialTheme.colorScheme
+    val filteredChecks = state.checks.filter {
+        state.checkCategoryFilter == "All" || it.category == state.checkCategoryFilter
+    }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        item {
+            ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text("Active Target: ${state.targetInput}", fontWeight = FontWeight.Bold, fontSize = 13.5.sp, color = cs.primary)
+                        TextButton(onClick = onOpenCustomDialog) { Text("+ Custom IP", fontSize = 11.5.sp) }
+                    }
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        state.quickTargets.forEach { chip ->
+                            FilterChip(
+                                selected = state.targetInput == chip.value,
+                                onClick = { onSelectQuickTarget(chip) },
+                                label = { Text(chip.label, fontSize = 11.5.sp) },
+                            )
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        CATEGORIES.forEach { cat ->
+                            FilterChip(
+                                selected = state.checkCategoryFilter == cat,
+                                onClick = { onSelectCategory(cat) },
+                                label = { Text(cat, fontSize = 11.sp) },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        items(filteredChecks, key = { it.id }) { check ->
+            val outcome = state.checkOutcomes[check.id]
+            var showDetails by remember { mutableStateOf(false) }
+
+            ElevatedCard(modifier = Modifier.fillMaxWidth().testTag("check_card_${check.id}")) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text(check.title, fontWeight = FontWeight.Bold, fontSize = 15.sp, modifier = Modifier.weight(1f))
+                        StatusChip(check.category, cs.secondary)
+                    }
+                    Text(check.whatItChecks, fontSize = 12.5.sp, color = cs.onSurface)
+                    Text("Why it matters: ${check.riskContext}", fontSize = 11.5.sp, color = cs.onSurfaceVariant)
+
+                    if (outcome != null) {
+                        val boxColor = when (outcome.status) {
+                            "PASSED" -> NhGreen
+                            "WARNING" -> NhAmber
+                            "BLOCKED", "FAILED" -> NhRed
+                            else -> NhBlue
+                        }
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(cs.surfaceVariant)
+                                .border(1.dp, boxColor.copy(alpha = 0.5f), RoundedCornerShape(8.dp))
+                                .padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(3.dp),
+                        ) {
+                            Text(outcome.headline, fontWeight = FontWeight.Bold, fontSize = 13.sp, color = boxColor)
+                            Text(outcome.plainSummary, fontSize = 12.sp, color = cs.onSurface)
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                                TextButton(onClick = { showDetails = !showDetails }) {
+                                    Text(if (showDetails) "Hide details" else "Show details", fontSize = 11.sp)
+                                }
+                            }
+                            if (showDetails) {
+                                Text(
+                                    outcome.rawLines.joinToString("\n"),
+                                    fontFamily = MONO,
+                                    fontSize = 10.5.sp,
+                                    color = cs.onSurfaceVariant,
+                                    modifier = Modifier.fillMaxWidth().background(Color(0xFF06090D)).padding(6.dp),
+                                )
+                            }
+                        }
+                    }
+
+                    if (check.id == "wifi_inventory" && state.wifiInventory.isNotEmpty()) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            state.wifiInventory.take(5).forEach { net ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(cs.surfaceVariant)
+                                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text("${net.ssid} (ch ${net.channel})", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text("${net.signal} · ${net.securityPosture}", fontFamily = MONO, fontSize = 10.5.sp, color = if (net.legacyRisk) NhAmber else NhGreen)
+                                }
+                            }
+                        }
+                    }
+
+                    if (check.id == "lan_device_discovery" && state.discoveredDevices.isNotEmpty()) {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            state.discoveredDevices.take(8).forEach { dev ->
+                                FilterChip(
+                                    selected = state.targetInput == dev.ip,
+                                    onClick = { onSelectDiscoveredDevice(dev) },
+                                    label = { Text("${dev.ip} · ${dev.label}", fontSize = 10.5.sp) },
+                                )
+                            }
+                        }
+                    }
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = { onRunCheck(check, null) },
+                            enabled = !state.busy,
+                            modifier = Modifier.weight(1.3f).testTag("btn_run_${check.id}"),
+                        ) {
+                            Text(if (state.dryRunMode) "Preview Check" else "Run Check", fontWeight = FontWeight.Bold)
+                        }
+                        OutlinedButton(
+                            onClick = { onRunCheck(check, true) },
+                            modifier = Modifier.weight(0.7f).testTag("btn_dryrun_${check.id}"),
+                        ) { Text("Preview") }
+                    }
+                }
+            }
+        }
+
+        if (state.discoveredDevices.isNotEmpty()) {
+            item {
+                ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("Discovered Devices on Wi-Fi (${state.discoveredDevices.size})", fontWeight = FontWeight.Bold)
+                        state.discoveredDevices.forEach { dev ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(cs.surfaceVariant)
+                                    .clickable { onSelectDiscoveredDevice(dev) }
+                                    .padding(8.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text("${dev.ip} (${dev.label})", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                Text(dev.mac.ifBlank { dev.state }, fontFamily = MONO, fontSize = 11.sp, color = cs.primary)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (state.wifiInventory.isNotEmpty()) {
+            item {
+                ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("Nearby Wi-Fi Networks (${state.wifiInventory.size})", fontWeight = FontWeight.Bold)
+                        state.wifiInventory.forEach { net ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text("${net.ssid} (ch ${net.channel})", fontSize = 12.sp, modifier = Modifier.weight(1f))
+                                Text(
+                                    "${net.signal} · ${net.securityPosture}",
+                                    fontFamily = MONO,
+                                    fontSize = 11.sp,
+                                    color = if (net.legacyRisk) NhAmber else NhGreen,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun EasyPipelineTab(
+    state: WorkbenchUiState,
+    onRunOneTapFull: () -> Unit,
+    onRunPipeline: (Boolean) -> Unit,
+    onLoadSamplePreset: (String) -> Unit,
+    onImportedTextChange: (String) -> Unit,
+) {
+    val cs = MaterialTheme.colorScheme
+    var showAdvancedImport by remember { mutableStateOf(false) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        ElevatedCard(
+            modifier = Modifier.fillMaxWidth(),
+            colors = CardDefaults.elevatedCardColors(containerColor = cs.primaryContainer),
+        ) {
+            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Generate Automatic Safety Report", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = cs.onPrimaryContainer)
+                Text(
+                    "Tests your phone, Wi-Fi, and router, removes duplicate warnings, and sorts fixes from most urgent to least urgent.",
+                    fontSize = 12.5.sp,
+                    color = cs.onPrimaryContainer.copy(alpha = 0.85f),
+                )
+                Button(
+                    onClick = onRunOneTapFull,
+                    enabled = !state.busy,
+                    modifier = Modifier.fillMaxWidth().testTag("btn_run_pipeline_full"),
+                    colors = ButtonDefaults.buttonColors(containerColor = cs.primary, contentColor = cs.onPrimary),
+                ) {
+                    Text("Generate Safety Report (One-Tap)", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                }
+            }
+        }
+
+        ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("5-Stage Assessment Flow", fontWeight = FontWeight.Bold, fontSize = 14.5.sp)
+                Text("1. Inventory — Reads phone hardware, kernel, and Wi-Fi info", fontSize = 12.sp, color = cs.onSurfaceVariant)
+                Text("2. Posture Audit — Checks encryption, storage, and background listeners", fontSize = 12.sp, color = cs.onSurfaceVariant)
+                Text("3. Normalize — Combines router ports, web headers, and Wi-Fi results", fontSize = 12.sp, color = cs.onSurfaceVariant)
+                Text("4. Deduplicate — Merges repeated alerts automatically", fontSize = 12.sp, color = cs.onSurfaceVariant)
+                Text("5. Export — Outputs plain Markdown, JSON, or SARIF 2.1.0", fontSize = 12.sp, color = NhGreen, fontWeight = FontWeight.SemiBold)
+            }
+        }
+
+        ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text("Import External Scan (Optional)", fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
+                    TextButton(onClick = { showAdvancedImport = !showAdvancedImport }) {
+                        Text(if (showAdvancedImport) "Hide" else "Show")
+                    }
+                }
+                if (showAdvancedImport) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        OutlinedButton(onClick = { onLoadSamplePreset("nmap") }) { Text("Network Sample") }
+                        OutlinedButton(onClick = { onLoadSamplePreset("zap") }) { Text("Web Sample") }
+                        OutlinedButton(onClick = { onLoadSamplePreset("sarif") }) { Text("Container Sample") }
+                    }
+                    OutlinedTextField(
+                        value = state.importedReportText,
+                        onValueChange = onImportedTextChange,
+                        label = { Text("Paste Nmap XML / ZAP JSON / SARIF 2.1.0") },
+                        minLines = 4,
+                        maxLines = 8,
+                        modifier = Modifier.fillMaxWidth().testTag("input_pipeline_report"),
+                    )
+                    Button(
+                        onClick = { onRunPipeline(true) },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text("Analyze & Merge Report") }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun EasyReportsTab(
     state: WorkbenchUiState,
     onSeverityFilter: (Severity?) -> Unit,
     onSelectExportFormat: (ExportFormat) -> Unit,
@@ -609,13 +835,13 @@ private fun ReportsTab(
     if (res == null) {
         ElevatedCard(modifier = Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("No assessment report generated yet", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                Text("No Safety Report Yet", fontWeight = FontWeight.Bold, fontSize = 16.sp)
                 Text(
-                    "Run the 5-stage Pipeline to normalize device posture and imported scanner findings into JSON, Markdown, or SARIF 2.1.0.",
+                    "Tap 'Run Full Safety Check Now' on the Status tab to inspect your phone and router with one tap.",
                     color = cs.onSurfaceVariant,
                     fontSize = 13.sp,
                 )
-                Button(onClick = onGoToPipeline) { Text("Open Pipeline") }
+                Button(onClick = onGoToPipeline) { Text("Go to Auto Report") }
             }
         }
         return
@@ -631,23 +857,31 @@ private fun ReportsTab(
             ElevatedCard(modifier = Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        "Remediation Queue (${filtered.size} / ${res.findings.size})",
+                        "Safety Recommendations (${filtered.size} items · Score ${state.securityScore}/100)",
                         fontWeight = FontWeight.Bold,
-                        fontSize = 16.sp,
+                        fontSize = 15.5.sp,
                         modifier = Modifier.testTag("reports_header"),
+                    )
+                    Text(
+                        "Reviewed ${res.metrics.rawCount} checks and merged ${res.metrics.duplicatesMerged} duplicate alerts.",
+                        fontSize = 12.sp,
+                        color = cs.onSurfaceVariant,
                     )
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         FilterChip(
                             selected = state.severityFilter == null,
                             onClick = { onSeverityFilter(null) },
-                            label = { Text("All") },
+                            label = { Text("All (${res.findings.size})") },
                         )
                         Severity.entries.forEach { sev ->
-                            FilterChip(
-                                selected = state.severityFilter == sev,
-                                onClick = { onSeverityFilter(sev) },
-                                label = { Text(sev.label) },
-                            )
+                            val count = res.findings.count { it.severity == sev }
+                            if (count > 0) {
+                                FilterChip(
+                                    selected = state.severityFilter == sev,
+                                    onClick = { onSeverityFilter(sev) },
+                                    label = { Text("${sev.plainLabel} ($count)") },
+                                )
+                            }
                         }
                     }
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -665,34 +899,35 @@ private fun ReportsTab(
                             onClick = {
                                 val text = onCurrentExportPayload()
                                 clipboard.setText(AnnotatedString(text))
-                                saveStatus = "Copied ${state.selectedExportFormat.label} (${text.length} chars) to clipboard."
+                                saveStatus = "Copied to clipboard."
                             },
                             modifier = Modifier.weight(1f).testTag("btn_copy_export"),
-                        ) { Text("Copy Export") }
+                        ) { Text("Copy Report") }
                         OutlinedButton(
                             onClick = {
                                 val text = onCurrentExportPayload()
                                 val dir = File(context.getExternalFilesDir("reports"), "")
                                 dir.mkdirs()
-                                val outFile = File(dir, "nhcommander-report.${state.selectedExportFormat.extension}")
+                                val outFile = File(dir, "safety-report.${state.selectedExportFormat.extension}")
                                 outFile.writeText(text, Charsets.UTF_8)
-                                saveStatus = "Saved to ${outFile.absolutePath}"
+                                saveStatus = "Saved: ${outFile.name}"
                             },
                             modifier = Modifier.weight(1f).testTag("btn_save_export"),
                         ) { Text("Save File") }
                     }
-                    saveStatus?.let { Text(it, color = cs.primary, fontFamily = MONO, fontSize = 11.sp) }
+                    saveStatus?.let { Text(it, color = cs.primary, fontSize = 11.5.sp) }
                 }
             }
         }
+
         items(filtered, key = { it.fingerprint }) { finding ->
-            FindingCard(finding)
+            EasyFindingCard(finding)
         }
     }
 }
 
 @Composable
-private fun FindingCard(f: Finding) {
+private fun EasyFindingCard(f: Finding) {
     val cs = MaterialTheme.colorScheme
     val sevColor = when (f.severity) {
         Severity.CRITICAL, Severity.HIGH -> NhRed
@@ -702,30 +937,27 @@ private fun FindingCard(f: Finding) {
     }
     ElevatedCard(modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Text(f.title, fontWeight = FontWeight.Bold, fontSize = 14.5.sp, modifier = Modifier.weight(1f))
-                StatusChip(f.severity.label, sevColor)
+                StatusChip(f.severity.plainLabel, sevColor)
             }
-            Text(
-                "${f.ruleId} · ${f.asset} · score ${f.priorityScore()} · merged ${f.duplicateCount}x (${f.sources.joinToString(",")})",
-                fontFamily = MONO,
-                fontSize = 11.sp,
-                color = cs.onSurfaceVariant,
-            )
-            Text("Evidence: ${f.evidence}", fontSize = 12.sp, color = cs.onSurface)
-            Text("Remediation: ${f.remediation}", fontSize = 12.sp, color = NhGreen)
-            Text("Safe rollback: ${f.safeRollback}", fontSize = 11.5.sp, color = cs.onSurfaceVariant)
+            Text("Where: ${f.asset}", fontFamily = MONO, fontSize = 11.sp, color = cs.onSurfaceVariant)
+            Text("What this means: ${f.riskContext}", fontSize = 12.sp, color = cs.onSurface)
+            Text("How to fix: ${f.remediation}", fontSize = 12.sp, color = NhGreen, fontWeight = FontWeight.Medium)
+            Text("Safe undo: ${f.safeRollback}", fontSize = 11.5.sp, color = cs.onSurfaceVariant)
         }
     }
 }
 
 @Composable
-private fun AuditTab(
+private fun EasyAuditTab(
     state: WorkbenchUiState,
     onClearLog: () -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
     val clipboard = LocalClipboardManager.current
+    var showTechLog by remember { mutableStateOf(false) }
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -734,36 +966,43 @@ private fun AuditTab(
             ElevatedCard(modifier = Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Text("Live Structured Output (${state.liveLog.size})", fontWeight = FontWeight.Bold)
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Technical Log (${state.liveLog.size} lines)", fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
+                        Row {
+                            TextButton(onClick = { showTechLog = !showTechLog }) {
+                                Text(if (showTechLog) "Collapse" else "Expand")
+                            }
                             TextButton(onClick = { clipboard.setText(AnnotatedString(state.liveLog.joinToString("\n"))) }) {
                                 Text("Copy")
                             }
                             TextButton(onClick = onClearLog) { Text("Clear") }
                         }
                     }
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 90.dp, max = 200.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(Color(0xFF05080B))
-                            .padding(8.dp)
-                            .verticalScroll(rememberScrollState()),
-                    ) {
-                        Text(
-                            state.liveLog.ifEmpty { listOf("No command output yet.") }.joinToString("\n"),
-                            fontFamily = MONO,
-                            fontSize = 11.sp,
-                            color = cs.primary,
-                        )
+                    if (showTechLog) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 90.dp, max = 220.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(Color(0xFF05080B))
+                                .padding(8.dp)
+                                .verticalScroll(rememberScrollState()),
+                        ) {
+                            Text(
+                                state.liveLog.ifEmpty { listOf("No terminal logs recorded yet.") }.joinToString("\n"),
+                                fontFamily = MONO,
+                                fontSize = 11.sp,
+                                color = cs.primary,
+                            )
+                        }
                     }
                 }
             }
         }
+
         item {
-            Text("UTC Audit Ledger (${state.auditEntries.size})", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+            Text("Audit History (${state.auditEntries.size} events)", fontWeight = FontWeight.Bold, fontSize = 14.5.sp)
         }
+
         items(state.auditEntries, key = { it.id }) { entry ->
             val color = when (entry.decision) {
                 AuditDecision.BLOCKED, AuditDecision.FAILED -> NhRed
@@ -773,16 +1012,57 @@ private fun AuditTab(
             ElevatedCard(modifier = Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("${entry.actionId} (${entry.target})", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                        StatusChip("${entry.decision.name}/${entry.mode.name}", color)
+                        Text("${entry.actionId} on ${entry.target}", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                        StatusChip(entry.decision.name, color)
                     }
-                    Text(entry.timestampUtc, fontFamily = MONO, fontSize = 10.5.sp, color = cs.onSurfaceVariant)
                     Text(entry.summary, fontSize = 12.sp)
-                    Text("Rollback: ${entry.rollbackHint}", fontSize = 11.sp, color = cs.onSurfaceVariant)
+                    Text("Undo: ${entry.rollbackHint}", fontSize = 11.sp, color = cs.onSurfaceVariant)
                 }
             }
         }
     }
+}
+
+@Composable
+private fun CustomTargetDialog(
+    currentTarget: String,
+    onDismiss: () -> Unit,
+    onAdd: (String, String) -> Unit,
+) {
+    var ip by remember { mutableStateOf(currentTarget) }
+    var label by remember { mutableStateOf("My Device") }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Add Custom Target") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Enter an IP, local subnet, or hostname to allow checking:", fontSize = 12.5.sp)
+                OutlinedTextField(
+                    value = ip,
+                    onValueChange = { ip = it },
+                    label = { Text("IP / CIDR / Hostname") },
+                    singleLine = true,
+                    modifier = Modifier.testTag("input_allowlist_target"),
+                )
+                OutlinedTextField(
+                    value = label,
+                    onValueChange = { label = it },
+                    label = { Text("Friendly Name") },
+                    singleLine = true,
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onAdd(ip, label) },
+                modifier = Modifier.testTag("btn_add_allowlist"),
+            ) { Text("Allowlist Target") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        },
+    )
 }
 
 @Composable
@@ -795,6 +1075,6 @@ private fun StatusChip(text: String, accent: Color) {
             .border(1.dp, accent.copy(alpha = 0.65f), RoundedCornerShape(50))
             .padding(horizontal = 9.dp, vertical = 3.dp),
     ) {
-        Text(text, color = accent, fontFamily = MONO, fontSize = 10.5.sp, fontWeight = FontWeight.Medium)
+        Text(text, color = accent, fontSize = 11.sp, fontWeight = FontWeight.Medium)
     }
 }

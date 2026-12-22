@@ -56,6 +56,26 @@ class WorkbenchViewModelTest {
     }
 
     @Test
+    fun oneTapFullAssessmentProducesRealScoreAndFindings() = runTest {
+        val vm = WorkbenchViewModel(
+            liveExecutor = FixtureCommandExecutor(),
+            fixtureExecutor = FixtureCommandExecutor(),
+            utcNow = { "2026-12-22T00:00:00Z" },
+            initialDryRun = false,
+        )
+        vm.toggleDemoFixtureMode(true)
+        advanceUntilIdle()
+
+        vm.runOneTapFullAssessment()
+        advanceUntilIdle()
+
+        assertEquals(WorkbenchTab.REPORTS, vm.uiState.value.activeTab)
+        assertNotNull(vm.uiState.value.pipelineResult)
+        assertTrue(vm.uiState.value.securityScore in 10..100)
+        assertTrue(vm.uiState.value.checkOutcomes.containsKey("wifi_inventory"))
+    }
+
+    @Test
     fun dryRunPreviewsWithoutMutatingAndPipelineNavigatesToReports() = runTest {
         val vm = WorkbenchViewModel(
             liveExecutor = FixtureCommandExecutor(),

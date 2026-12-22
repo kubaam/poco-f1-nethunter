@@ -55,8 +55,9 @@ python nh-panel/app.py
 cd app
 ./setup-sdk.sh --dry-run   # inspect toolchain steps first
 ./setup-sdk.sh             # installs JDK 17, Android SDK 34, Gradle 8.7 (SHA-256 verified)
-./build-apk.sh --with-android-test
+./build-apk.sh --release --with-android-test
 ```
+> Produces both the debug APK (`app-debug.apk`) and the non-debuggable release APK (`app-release.apk`, signed via `RELEASE_STORE_FILE` env vars when provided or local keystore fallback for on-device testing).
 
 ### 4. Run On-Device Verification Harness (ADB)
 ```bash

@@ -37,60 +37,78 @@ class LibsuCommandExecutor : CommandExecutor {
 
     override suspend fun probeReadiness(): DeviceReadiness = withContext(Dispatchers.IO) {
         val root = runCatching { Shell.getShell().isRoot }.getOrDefault(false)
-        val kernel = hostOut("uname -r").ifBlank { System.getProperty("os.version") ?: "unknown" }
-        val crypto = hostOut("getprop ro.crypto.state").ifBlank { "unknown" }
-        val selinux = hostOut("getenforce").ifBlank { "unknown" }
-        val wlanIp = hostOut("ip -4 addr show wlan0 2>/dev/null | awk '/inet /{print \$2}'").ifBlank { "down" }
-        val adapter = if (root) {
-            runCatching {
-                Shell.cmd("iw dev 2>/dev/null | awk '/Interface/{print \$2}'").exec().out
-                    .map { it.trim() }
-                    .firstOrNull {
-                        it.isNotEmpty() && it != "wlan0" && it != "wlan1" &&
-                            it != "ap0" && !it.startsWith("p2p")
-                    }
-            }.getOrNull()
-        } else null
-
-        val chrootPresent = if (root) {
-            hostOut("[ -x /data/local/nhsystem/kali-arm64/bin/bash ] && echo yes || echo no") == "yes"
-        } else false
-
-        val serviceNames = listOf("apache2", "postgresql", "ssh", "dnsmasq", "bluetooth", "dbus")
-        val services = if (root) {
-            serviceNames.associateWith { svc ->
-                val proc = if (svc == "ssh") "sshd" else svc
-                hostOut("pgrep -x $proc >/dev/null 2>&1 && echo 1 || echo 0") == "1"
-            }
-        } else {
-            serviceNames.associateWith { false }
+        if (!root) {
+            return@withContext DeviceReadiness(
+                kernel = System.getProperty("os.version") ?: "unknown",
+                rootAvailable = false,
+                provenance = Provenance.HARDWARE,
+            )
         }
 
-        val listeners = if (root) {
-            runCatching {
-                Shell.cmd("ss -tuln 2>/dev/null | tail -n +2").exec().out
-                    .map { it.trim() }
-                    .filter { it.isNotEmpty() }
-                    .take(20)
-            }.getOrDefault(emptyList())
-        } else emptyList()
+        val script = """
+            echo "KRN=$(uname -r)"
+            echo "CRP=$(getprop ro.crypto.state)"
+            echo "SEL=$(getenforce 2>/dev/null || echo unknown)"
+            echo "IP=$(ip -4 addr show wlan0 2>/dev/null | awk '/inet /{print $2; exit}')"
+            echo "GW=$(ip route 2>/dev/null | awk '/default/{print $3; exit}')"
+            echo "STG=$(df -h /data 2>/dev/null | tail -n 1 | awk '{print $2 " total · " $4 " free (" $5 " used)"}')"
+            echo "CHR=$([ -x /data/local/nhsystem/kali-arm64/bin/bash ] && echo yes || echo no)"
+            echo "GPT=$([ -b /dev/block/by-name/userdata ] || [ -b /dev/block/sda1 ] && echo ok || echo no)"
+            echo "SSH=$(grep -iE '^PasswordAuthentication' /data/local/nhsystem/kali-arm64/etc/ssh/sshd_config 2>/dev/null | awk '{print $2}' | head -n 1)"
+            echo "ADP=$(iw dev 2>/dev/null | awk '/Interface/{print $2}' | grep -vE '^(wlan0|wlan1|ap0|p2p)' | head -n 1)"
+            echo "SVC_apache2=$(pgrep -x apache2 >/dev/null 2>&1 && echo 1 || echo 0)"
+            echo "SVC_postgresql=$(pgrep -x postgres >/dev/null 2>&1 && echo 1 || echo 0)"
+            echo "SVC_ssh=$(pgrep -x sshd >/dev/null 2>&1 && echo 1 || echo 0)"
+            echo "SVC_dnsmasq=$(pgrep -f dnsmasq >/dev/null 2>&1 && echo 1 || echo 0)"
+            echo "SVC_bluetooth=$(pgrep -x bluetoothd >/dev/null 2>&1 && echo 1 || echo 0)"
+            echo "SVC_dbus=$(pgrep -x dbus-daemon >/dev/null 2>&1 && echo 1 || echo 0)"
+            echo "SVC_nh-panel=$(pgrep -f nh-panel >/dev/null 2>&1 && echo 1 || echo 0)"
+            ss -tuln 2>/dev/null | tail -n +2 | head -n 20 | sed 's/^/LST=/'
+        """.trimIndent()
 
-        val sshPwAuth = if (chrootPresent) {
-            hostOut(
-                "grep -i '^PasswordAuthentication' /data/local/nhsystem/kali-arm64/etc/ssh/sshd_config 2>/dev/null | awk '{print \$2}' | head -n 1"
-            ).ifBlank { "unknown" }
-        } else "unknown"
+        val lines = runCatching { Shell.cmd(script).exec().out }.getOrDefault(emptyList())
+        val kv = mutableMapOf<String, String>()
+        val services = linkedMapOf<String, Boolean>()
+        val listeners = mutableListOf<String>()
+        for (raw in lines) {
+            when {
+                raw.startsWith("SVC_") -> {
+                    val rest = raw.removePrefix("SVC_")
+                    val eq = rest.indexOf('=')
+                    if (eq > 0) services[rest.substring(0, eq)] = rest.substring(eq + 1).trim() == "1"
+                }
+                raw.startsWith("LST=") -> {
+                    val l = raw.removePrefix("LST=").trim()
+                    if (l.isNotEmpty()) listeners += l
+                }
+                else -> {
+                    val eq = raw.indexOf('=')
+                    if (eq > 0) kv[raw.substring(0, eq)] = raw.substring(eq + 1).trim()
+                }
+            }
+        }
+
+        val wlanIp = kv["IP"].orEmpty().ifBlank { "down" }
+        val gateway = kv["GW"].orEmpty().ifBlank {
+            if (wlanIp.contains(".")) wlanIp.substringBefore("/").substringBeforeLast(".") + ".1" else null
+        }
+        val subnet = if (wlanIp.contains("/")) {
+            wlanIp.substringBefore("/").substringBeforeLast(".") + ".0/" + wlanIp.substringAfter("/")
+        } else null
 
         DeviceReadiness(
-            kernel = kernel,
-            cryptoState = crypto,
-            selinuxMode = selinux,
+            kernel = kv["KRN"].orEmpty().ifBlank { System.getProperty("os.version") ?: "unknown" },
+            cryptoState = kv["CRP"].orEmpty().ifBlank { "unknown" },
+            selinuxMode = kv["SEL"].orEmpty().ifBlank { "unknown" },
             wlanIp = wlanIp,
-            externalAdapter = adapter,
-            rootAvailable = root,
-            chrootPresent = chrootPresent,
-            gptHealthy = null,
-            sshPasswordAuth = sshPwAuth,
+            autoDetectedGateway = gateway,
+            autoDetectedSubnet = subnet,
+            storageSummary = kv["STG"].orEmpty().ifBlank { "Storage ready" },
+            externalAdapter = kv["ADP"]?.ifBlank { null },
+            rootAvailable = true,
+            chrootPresent = kv["CHR"] == "yes",
+            gptHealthy = kv["GPT"] == "ok",
+            sshPasswordAuth = kv["SSH"].orEmpty().ifBlank { "unknown" },
             services = services,
             listeningPorts = listeners,
             provenance = Provenance.HARDWARE,
@@ -106,7 +124,7 @@ class LibsuCommandExecutor : CommandExecutor {
             val safe = CommandSanitizer.sanitizeInterface(bin) ?: return@joinToString ""
             "command -v $safe >/dev/null 2>&1 && echo '$safe=1' || echo '$safe=0'"
         }
-        val cmd = "if [ -x $CHROOT_LAUNCHER ]; then sh $CHROOT_LAUNCHER bash -lc ${CommandSanitizer.shq(probe)}; else $probe; fi"
+        val cmd = "if [ -f $CHROOT_LAUNCHER ]; then sh $CHROOT_LAUNCHER bash -c ${CommandSanitizer.shq(probe)}; else $probe; fi"
         val out = runCatching { Shell.cmd(cmd).exec().out }.getOrDefault(emptyList())
         val map = binaries.associateWith { false }.toMutableMap()
         for (line in out) {
@@ -130,7 +148,7 @@ class LibsuCommandExecutor : CommandExecutor {
 
     override suspend fun runChroot(innerCommand: String): Result<List<String>> = withContext(Dispatchers.IO) {
         runCatching {
-            val full = "if [ -x $CHROOT_LAUNCHER ]; then sh $CHROOT_LAUNCHER bash -lc ${CommandSanitizer.shq(innerCommand)}; " +
+            val full = "if [ -f $CHROOT_LAUNCHER ]; then sh $CHROOT_LAUNCHER bash -c ${CommandSanitizer.shq(innerCommand)}; " +
                 "else echo '[!] Kali chroot launcher missing at $CHROOT_LAUNCHER'; fi"
             val res = Shell.cmd(full).exec()
             res.out.map { ANSI_ESCAPE.replace(it, "") }
@@ -144,7 +162,7 @@ class LibsuCommandExecutor : CommandExecutor {
     ) {
         withContext(Dispatchers.IO) {
             stopActive()
-            val arg = "if [ -x $CHROOT_LAUNCHER ]; then sh $CHROOT_LAUNCHER bash -lc ${CommandSanitizer.shq(innerCommand)}; " +
+            val arg = "if [ -f $CHROOT_LAUNCHER ]; then sh $CHROOT_LAUNCHER bash -c ${CommandSanitizer.shq(innerCommand)}; " +
                 "else sh -c ${CommandSanitizer.shq(innerCommand)}; fi"
             val wrapped = "setsid sh -c ${CommandSanitizer.shq(arg)} & echo __NHPGID__\$!; wait\n"
             val process = runCatching {
@@ -215,8 +233,9 @@ class FixtureCommandExecutor(
 
     override suspend fun runHost(command: String): Result<List<String>> = Result.success(
         listOf(
-            "[MOCKED_FIXTURE] Host command previewed/simulated: $command",
+            "[MOCKED_FIXTURE] Host command simulated: $command",
             "kernel=${readiness.kernel} crypto=${readiness.cryptoState} selinux=${readiness.selinuxMode}",
+            "storage=${readiness.storageSummary}",
         )
     )
 
@@ -224,12 +243,12 @@ class FixtureCommandExecutor(
         listOf(
             "[MOCKED_FIXTURE] Chroot diagnostic simulated: $innerCommand",
             "BSS 00:11:22:33:44:55(on wlan0)",
-            "\tSSID: LabCorp-WPA3",
+            "\tSSID: Home-Wi-Fi-Secure",
             "\tsignal: -48.00 dBm",
             "\tDS Parameter set: channel 36",
             "\tRSN: * Version: 1",
             "BSS 66:77:88:99:aa:bb(on wlan0)",
-            "\tSSID: LegacyGuest-Open",
+            "\tSSID: Guest-Open",
             "\tsignal: -67.00 dBm",
             "\tDS Parameter set: channel 6",
         )
@@ -240,7 +259,7 @@ class FixtureCommandExecutor(
         onLine: (String) -> Unit,
         onComplete: (Int) -> Unit,
     ) {
-        onLine("[MOCKED_FIXTURE] Streaming defensive diagnostic: $innerCommand")
+        onLine("[MOCKED_FIXTURE] Running check: $innerCommand")
         onLine("Host: 127.0.0.1 ()\tPorts: 22/open/tcp//ssh///, 80/open/tcp//http///")
         onComplete(0)
     }
@@ -253,6 +272,9 @@ class FixtureCommandExecutor(
             cryptoState = "unsupported",
             selinuxMode = "Enforcing",
             wlanIp = "192.168.1.42/24",
+            autoDetectedGateway = "192.168.1.1",
+            autoDetectedSubnet = "192.168.1.0/24",
+            storageSummary = "111 GB total · 85 GB free (24% used)",
             externalAdapter = null,
             rootAvailable = false,
             chrootPresent = true,
@@ -262,9 +284,10 @@ class FixtureCommandExecutor(
                 "apache2" to true,
                 "postgresql" to true,
                 "ssh" to true,
-                "dnsmasq" to false,
-                "bluetooth" to true,
+                "dnsmasq" to true,
+                "bluetooth" to false,
                 "dbus" to true,
+                "nh-panel" to true,
             ),
             listeningPorts = listOf("127.0.0.1:8777", "127.0.0.1:5432"),
             provenance = Provenance.MOCKED_FIXTURE,

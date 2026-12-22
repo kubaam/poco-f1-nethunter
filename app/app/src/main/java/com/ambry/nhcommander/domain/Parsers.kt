@@ -1,16 +1,19 @@
 package com.ambry.nhcommander.domain
 
+import com.ambry.nhcommander.model.DiscoveredDevice
 import com.ambry.nhcommander.model.Finding
 import com.ambry.nhcommander.model.Severity
 import com.ambry.nhcommander.model.WirelessNetworkSummary
 import org.json.JSONObject
-import java.io.StringReader
-import javax.xml.parsers.DocumentBuilderFactory
 import org.w3c.dom.Element
 import org.xml.sax.InputSource
+import java.io.StringReader
+import javax.xml.XMLConstants
+import javax.xml.parsers.DocumentBuilderFactory
 
 /**
- * Deterministic parsers for device wireless inventory, Nmap XML/gnmap, OWASP ZAP JSON, and SARIF 2.1.0.
+ * Deterministic parsers for wireless inventory, LAN discovery, HTTP headers,
+ * Nmap XML/gnmap, OWASP ZAP JSON, and SARIF 2.1.0.
  */
 object Parsers {
 
@@ -25,38 +28,50 @@ object Parsers {
         21 to PortPolicy(
             "Plaintext FTP service exposed",
             Severity.HIGH,
-            "FTP transmits credentials and payloads without transport encryption.",
-            "Disable FTP or migrate to SFTP over key-authenticated SSH.",
+            "FTP sends usernames, passwords, and files unencrypted over your Wi-Fi.",
+            "Turn off FTP on your router/device or switch to encrypted SFTP.",
         ),
         23 to PortPolicy(
-            "Plaintext Telnet service exposed",
+            "Plaintext Telnet remote login exposed",
             Severity.CRITICAL,
-            "Telnet exposes administrative credentials and commands in cleartext.",
-            "Stop telnetd immediately and enforce SSH key-only access.",
+            "Telnet sends admin passwords in clear text and is a frequent target for router malware.",
+            "Disable Telnet immediately in your router admin settings and use SSH or HTTPS.",
+        ),
+        53 to PortPolicy(
+            "Local DNS service listening",
+            Severity.INFO,
+            "Standard router DNS resolver; ensure it is not open to the public internet (WAN).",
+            "Keep DNS bound to your local LAN interface only.",
         ),
         80 to PortPolicy(
-            "Unencrypted HTTP service listening",
+            "Unencrypted HTTP web interface",
             Severity.MEDIUM,
-            "Plain HTTP lacks transport confidentiality and integrity protection.",
-            "Bind local management UIs to 127.0.0.1 or enforce HTTPS/TLS 1.2+.",
+            "Admin panels or web pages over plain HTTP can be read on shared Wi-Fi.",
+            "Enable HTTPS/TLS or restrict admin access to wired/localhost.",
+        ),
+        139 to PortPolicy(
+            "Legacy NetBIOS file sharing port open",
+            Severity.MEDIUM,
+            "Older NetBIOS file-sharing ports increase local network exposure.",
+            "Disable SMBv1/NetBIOS if you do not share USB drives from the router.",
         ),
         445 to PortPolicy(
-            "SMB service exposed on interface",
+            "SMB file sharing exposed on network",
             Severity.MEDIUM,
-            "Exposed SMB increases lateral risk if legacy dialects or guest shares exist.",
-            "Restrict SMB to trusted lab subnets and disable SMBv1.",
+            "Exposed SMB shares can leak files or invite brute-force if guest access is enabled.",
+            "Require strong user passwords and turn off SMBv1/guest sharing.",
         ),
         3389 to PortPolicy(
             "Remote Desktop (RDP) port exposed",
             Severity.MEDIUM,
-            "Exposed RDP without NLA/allowlist increases credential exposure.",
-            "Require NLA and restrict access via VPN or host firewall.",
+            "Exposed RDP without Network Level Authentication invites password guessing.",
+            "Enable NLA and restrict access to your local subnet or VPN.",
         ),
         5901 to PortPolicy(
-            "VNC / KeX desktop port listening",
+            "VNC desktop port listening",
             Severity.MEDIUM,
-            "VNC streams are unencrypted unless tunneled over SSH.",
-            "Bind VNC to localhost (-localhost yes) and tunnel via SSH.",
+            "VNC screen-sharing traffic is unencrypted unless tunneled over SSH.",
+            "Bind VNC to localhost (-localhost yes) and connect through SSH.",
         ),
     )
 
@@ -73,13 +88,13 @@ object Parsers {
         fun flush() {
             val b = bssid ?: return
             val posture = when {
-                hasRsn -> "WPA2/WPA3 (RSN)"
-                hasWpa -> "WPA1 Legacy"
-                hasWep -> "WEP Weak"
-                else -> "Open / Unencrypted"
+                hasRsn -> "WPA2/WPA3 (Protected)"
+                hasWpa -> "WPA1 (Outdated)"
+                hasWep -> "WEP (Weak)"
+                else -> "Open (No Password)"
             }
             out += WirelessNetworkSummary(
-                ssid = ssid.ifEmpty { "<hidden>" },
+                ssid = ssid.ifEmpty { "<hidden network>" },
                 bssid = b,
                 channel = channel,
                 signal = signal,
@@ -109,6 +124,110 @@ object Parsers {
         return out.distinctBy { it.bssid }
     }
 
+    fun parseWifiFindings(networks: List<WirelessNetworkSummary>): List<Finding> =
+        networks.filter { it.legacyRisk }.map { net ->
+            val ruleId = if (net.securityPosture.startsWith("Open")) "WIFI-OPEN-NETWORK" else "WIFI-LEGACY-CIPHER"
+            val sev = if (net.securityPosture.startsWith("Open")) Severity.MEDIUM else Severity.LOW
+            Finding(
+                fingerprint = AssessmentPipeline.fingerprint(ruleId, net.bssid),
+                ruleId = ruleId,
+                title = "Nearby Wi-Fi '${net.ssid}' uses ${net.securityPosture}",
+                severity = sev,
+                category = "Wi-Fi Posture",
+                asset = "wifi:${net.ssid} (${net.bssid})",
+                evidence = "channel=${net.channel} signal=${net.signal} security=${net.securityPosture}",
+                whatItChecks = "Passively checks nearby Wi-Fi security advertisements (WPA2/WPA3 vs Open/WEP/WPA1).",
+                riskContext = "Open or legacy-encrypted Wi-Fi does not protect traffic from nearby listeners.",
+                remediation = "Avoid sending sensitive logins over open Wi-Fi, or upgrade your router to WPA2/WPA3.",
+                safeRollback = "Read-only passive scan; nothing changed.",
+                sourceTool = "iw-passive",
+                confidence = 0.92,
+            )
+        }
+
+    fun parseDiscoveredDevices(lines: List<String>, gatewayIp: String? = null): List<DiscoveredDevice> {
+        val arpMap = mutableMapOf<String, Pair<String, String>>()
+        var inArp = false
+        for (raw in lines) {
+            val l = raw.trim()
+            if (l == "---ARP---") {
+                inArp = true
+                continue
+            }
+            if (inArp) {
+                val parts = l.split(Regex("\\s+"))
+                val ip = parts.firstOrNull()?.takeIf { it.count { c -> c == '.' } == 3 } ?: continue
+                val llIdx = parts.indexOf("lladdr")
+                val mac = if (llIdx >= 0 && llIdx + 1 < parts.size) parts[llIdx + 1] else ""
+                val state = parts.lastOrNull().orEmpty().ifBlank { "REACHABLE" }
+                arpMap[ip] = mac to state
+            }
+        }
+
+        val devices = linkedMapOf<String, DiscoveredDevice>()
+        for (raw in lines) {
+            val l = raw.trim()
+            if (!l.startsWith("Host:") || !l.contains("Status: Up")) continue
+            val ip = l.substringAfter("Host:").trim().substringBefore(" ")
+            val (mac, state) = arpMap[ip] ?: ("" to "Up")
+            val label = if (ip == gatewayIp) "Wi-Fi Router (Gateway)" else "Wi-Fi Device"
+            devices[ip] = DiscoveredDevice(ip = ip, mac = mac, label = label, state = state)
+        }
+        // Include reachable ARP neighbors even if ICMP ping was skipped
+        arpMap.forEach { (ip, meta) ->
+            if (!devices.containsKey(ip) && meta.second in setOf("REACHABLE", "STALE", "DELAY")) {
+                val label = if (ip == gatewayIp) "Wi-Fi Router (Gateway)" else "Wi-Fi Device"
+                devices[ip] = DiscoveredDevice(ip = ip, mac = meta.first, label = label, state = meta.second)
+            }
+        }
+        return devices.values.sortedWith(compareBy<DiscoveredDevice> { it.ip != gatewayIp }.thenBy { it.ip })
+    }
+
+    fun parseHttpSecurityHeaders(target: String, headerLines: List<String>): List<Finding> {
+        val statusLine = headerLines.firstOrNull { it.startsWith("HTTP/") } ?: return emptyList()
+        val lowerHeaders = headerLines.map { it.lowercase() }
+        val findings = mutableListOf<Finding>()
+        val asset = "http://$target"
+
+        fun missing(name: String): Boolean = lowerHeaders.none { it.startsWith("${name.lowercase()}:") }
+
+        if (missing("X-Content-Type-Options")) {
+            findings += Finding(
+                fingerprint = AssessmentPipeline.fingerprint("WEB-MISSING-NOSNIFF", asset),
+                ruleId = "WEB-MISSING-NOSNIFF",
+                title = "Missing X-Content-Type-Options header on $target",
+                severity = Severity.LOW,
+                category = "Web Security Headers",
+                asset = asset,
+                evidence = "$statusLine (X-Content-Type-Options not sent)",
+                whatItChecks = "Checks HTTP response headers for MIME-sniffing protection (nosniff).",
+                riskContext = "Browsers may misinterpret file types without nosniff protection.",
+                remediation = "Configure the web server to send `X-Content-Type-Options: nosniff`.",
+                safeRollback = "Remove the header directive from web server config and reload.",
+                sourceTool = "curl-headers",
+                confidence = 0.90,
+            )
+        }
+        if (missing("X-Frame-Options") && missing("Content-Security-Policy")) {
+            findings += Finding(
+                fingerprint = AssessmentPipeline.fingerprint("WEB-MISSING-FRAME-GUARD", asset),
+                ruleId = "WEB-MISSING-FRAME-GUARD",
+                title = "Missing clickjacking protection headers on $target",
+                severity = Severity.MEDIUM,
+                category = "Web Security Headers",
+                asset = asset,
+                evidence = "$statusLine (no X-Frame-Options or CSP frame-ancestors)",
+                whatItChecks = "Checks for X-Frame-Options or Content-Security-Policy headers.",
+                riskContext = "Admin pages without framing protection can be embedded in malicious iframes.",
+                remediation = "Add `X-Frame-Options: SAMEORIGIN` or `Content-Security-Policy: frame-ancestors 'self'`.",
+                safeRollback = "Remove the header rule from web server config.",
+                sourceTool = "curl-headers",
+                confidence = 0.88,
+            )
+        }
+        return findings
+    }
+
     fun parseNmapGrepable(text: String): List<Finding> {
         val findings = mutableListOf<Finding>()
         for (raw in text.lines()) {
@@ -135,7 +254,7 @@ object Parsers {
             runCatching { setFeature("http://apache.org/xml/features/disallow-doctype-decl", true) }
             runCatching { setFeature("http://xml.org/sax/features/external-general-entities", false) }
             runCatching { setFeature("http://xml.org/sax/features/external-parameter-entities", false) }
-            runCatching { setFeature(javax.xml.XMLConstants.FEATURE_SECURE_PROCESSING, true) }
+            runCatching { setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true) }
             isExpandEntityReferences = false
         }
         val doc = factory.newDocumentBuilder().parse(InputSource(StringReader(xmlText)))
@@ -280,7 +399,7 @@ object Parsers {
 
     fun parseImportedAuto(raw: String): Pair<String, List<Finding>> {
         val trimmed = raw.trim()
-        if (trimmed.isEmpty()) return "Empty" to emptyList()
+        if (trimmed.isEmpty()) return "None" to emptyList()
         if (trimmed.startsWith("<")) return "Nmap XML" to parseNmapXml(trimmed)
         if (trimmed.startsWith("{")) {
             val obj = JSONObject(trimmed)
@@ -297,15 +416,15 @@ object Parsers {
         return Finding(
             fingerprint = AssessmentPipeline.fingerprint(ruleId, asset, port),
             ruleId = ruleId,
-            title = policy?.title ?: "Open service detected on port $port/$service",
+            title = policy?.title ?: "Open port $port ($service) on $asset",
             severity = policy?.severity ?: Severity.INFO,
             category = "Network Exposure",
             asset = asset,
             evidence = ev,
-            whatItChecks = "Evaluates open port $port ($service) against defensive exposure policy.",
-            riskContext = policy?.riskContext ?: "Every listening service expands host exposure.",
-            remediation = policy?.remediation ?: "Verify $service on port $port is required and allowlist-restricted.",
-            safeRollback = "Restore firewall or service config backup if access is unexpectedly blocked.",
+            whatItChecks = "Checks open port $port ($service) on $asset against safe network rules.",
+            riskContext = policy?.riskContext ?: "Every open service port expands network exposure.",
+            remediation = policy?.remediation ?: "Verify $service on port $port is needed and firewalled to trusted devices.",
+            safeRollback = "Restore firewall or service config if access is unexpectedly blocked.",
             sourceTool = source,
             confidence = 0.90,
             port = port,

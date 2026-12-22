@@ -67,5 +67,31 @@ class ParsersAndPipelineTest {
         assertEquals(2, nets.size)
         assertEquals(false, nets[0].legacyRisk)
         assertEquals(true, nets[1].legacyRisk)
+
+        val wifiFindings = Parsers.parseWifiFindings(nets)
+        assertEquals(1, wifiFindings.size)
+        assertEquals("WIFI-OPEN-NETWORK", wifiFindings[0].ruleId)
+    }
+
+    @Test
+    fun parsesDiscoveredDevicesHttpHeadersAndComputesSecurityScore() {
+        val lanLines = listOf(
+            "Host: 10.10.10.1 ()\tStatus: Up",
+            "Host: 10.10.10.29 ()\tStatus: Up",
+            "---ARP---",
+            "10.10.10.1 dev wlan0 lladdr cc:2d:e0:5c:c3:93 REACHABLE",
+        )
+        val devices = Parsers.parseDiscoveredDevices(lanLines, gatewayIp = "10.10.10.1")
+        assertEquals(2, devices.size)
+        assertEquals("Wi-Fi Router (Gateway)", devices[0].label)
+        assertEquals("cc:2d:e0:5c:c3:93", devices[0].mac)
+
+        val headerFindings = Parsers.parseHttpSecurityHeaders(
+            "10.10.10.1",
+            listOf("HTTP/1.1 200 OK", "Content-Type: text/html"),
+        )
+        assertEquals(2, headerFindings.size)
+        val score = AssessmentPipeline.computeSecurityScore(headerFindings)
+        assertTrue(score in 80..95)
     }
 }

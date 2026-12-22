@@ -3,8 +3,10 @@ package com.ambry.nhcommander
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.viewModels
 import androidx.compose.runtime.LaunchedEffect
-import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
 import com.ambry.nhcommander.ui.WorkbenchApp
 import com.ambry.nhcommander.ui.WorkbenchViewModel
 import com.ambry.nhcommander.ui.theme.NHTheme
@@ -23,13 +25,22 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private val viewModel: WorkbenchViewModel by viewModels {
+        object : ViewModelProvider.Factory {
+            @Suppress("UNCHECKED_CAST")
+            override fun <T : ViewModel> create(modelClass: Class<T>): T {
+                // Live app starts with dryRun = false so checks run for real with one tap!
+                return WorkbenchViewModel(initialDryRun = false) as T
+            }
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
             NHTheme {
-                val vm: WorkbenchViewModel = viewModel()
-                LaunchedEffect(Unit) { vm.refreshAll() }
-                WorkbenchApp(vm)
+                LaunchedEffect(Unit) { viewModel.refreshAll() }
+                WorkbenchApp(viewModel)
             }
         }
     }

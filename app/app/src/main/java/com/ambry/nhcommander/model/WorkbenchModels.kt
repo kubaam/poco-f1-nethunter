@@ -1,11 +1,11 @@
 package com.ambry.nhcommander.model
 
-enum class Severity(val rank: Int, val label: String) {
-    CRITICAL(4, "CRITICAL"),
-    HIGH(3, "HIGH"),
-    MEDIUM(2, "MEDIUM"),
-    LOW(1, "LOW"),
-    INFO(0, "INFO"),
+enum class Severity(val rank: Int, val label: String, val plainLabel: String) {
+    CRITICAL(4, "CRITICAL", "Immediate Action"),
+    HIGH(3, "HIGH", "High Priority"),
+    MEDIUM(2, "MEDIUM", "Caution / Review"),
+    LOW(1, "LOW", "Advisory"),
+    INFO(0, "INFO", "Good to Know"),
 }
 
 enum class ExecutionMode {
@@ -28,30 +28,54 @@ enum class Provenance(val badge: String) {
 }
 
 enum class ExportFormat(val label: String, val extension: String) {
-    JSON("JSON", "json"),
-    MARKDOWN("Markdown", "md"),
-    SARIF("SARIF 2.1.0", "sarif.json"),
+    MARKDOWN("Summary (Markdown)", "md"),
+    JSON("JSON Data", "json"),
+    SARIF("Security Standard (SARIF)", "sarif.json"),
 }
 
-enum class WorkbenchTab(val title: String) {
-    READINESS("Readiness"),
-    CHECKS("Checks"),
-    PIPELINE("Pipeline"),
-    REPORTS("Reports"),
-    AUDIT("Audit"),
+enum class WorkbenchTab(val title: String, val shortBadge: String) {
+    READINESS("Status", "STAT"),
+    CHECKS("Checks", "CHK"),
+    PIPELINE("Auto Report", "AUTO"),
+    REPORTS("Findings", "FIND"),
+    AUDIT("History", "HIST"),
 }
 
 enum class CapabilityRequirement(val label: String) {
-    LOCAL_ONLY("Local OK"),
-    ROOT_ASSISTED("Root Assisted"),
-    CHROOT_OPTIONAL("Chroot Optional"),
+    LOCAL_ONLY("Phone Local"),
+    ROOT_ASSISTED("Phone System"),
+    CHROOT_OPTIONAL("Security Suite"),
 }
+
+data class CheckOutcome(
+    val status: String, // "PASSED", "WARNING", "INFO", "FAILED", "PREVIEW", "BLOCKED"
+    val headline: String,
+    val plainSummary: String,
+    val rawLines: List<String> = emptyList(),
+    val timestampUtc: String = "",
+)
+
+data class QuickTargetChip(
+    val label: String,
+    val value: String,
+    val description: String,
+)
+
+data class DiscoveredDevice(
+    val ip: String,
+    val mac: String = "",
+    val label: String = "Device on Wi-Fi",
+    val state: String = "Online",
+)
 
 data class DeviceReadiness(
     val kernel: String = "unknown",
     val cryptoState: String = "unknown",
     val selinuxMode: String = "unknown",
     val wlanIp: String = "down",
+    val autoDetectedGateway: String? = null,
+    val autoDetectedSubnet: String? = null,
+    val storageSummary: String = "Storage ready",
     val externalAdapter: String? = null,
     val rootAvailable: Boolean? = null,
     val chrootPresent: Boolean = false,
@@ -78,6 +102,7 @@ data class GuidedCheck(
     val safeRollback: String,
     val requiresTarget: Boolean,
     val commandPreview: String,
+    val defaultTarget: String = "127.0.0.1",
 )
 
 data class WirelessNetworkSummary(
@@ -180,14 +205,22 @@ data class WorkbenchUiState(
     val dryRunMode: Boolean = true,
     val demoFixtureMode: Boolean = false,
     val busy: Boolean = false,
+    val progressFraction: Float = 0f,
+    val liveStatusHeadline: String = "System ready to scan",
+    val securityScore: Int = 100,
+    val checkCategoryFilter: String = "All",
     val readiness: DeviceReadiness = DeviceReadiness(),
+    val quickTargets: List<QuickTargetChip> = emptyList(),
+    val discoveredDevices: List<DiscoveredDevice> = emptyList(),
     val targetInput: String = "127.0.0.1",
     val allowlist: List<AllowlistEntry> = emptyList(),
     val checks: List<GuidedCheck> = emptyList(),
+    val checkOutcomes: Map<String, CheckOutcome> = emptyMap(),
     val adapters: List<AdapterStatus> = emptyList(),
     val wifiInventory: List<WirelessNetworkSummary> = emptyList(),
+    val liveFindingsBuffer: List<Finding> = emptyList(),
     val importedReportText: String = "",
-    val importedFormatLabel: String = "Auto-detect (Nmap / ZAP / SARIF)",
+    val importedFormatLabel: String = "Built-in Sample Fixture",
     val pipelineResult: PipelineResult? = null,
     val severityFilter: Severity? = null,
     val selectedExportFormat: ExportFormat = ExportFormat.MARKDOWN,
@@ -195,4 +228,5 @@ data class WorkbenchUiState(
     val auditEntries: List<AuditLogEntry> = emptyList(),
     val bannerMessage: String? = null,
     val showHelpSheet: Boolean = false,
+    val showCustomTargetDialog: Boolean = false,
 )

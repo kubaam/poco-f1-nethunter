@@ -188,10 +188,25 @@ object AssessmentPipeline {
         return merged to metrics
     }
 
+    fun computeSecurityScore(findings: List<Finding>): Int {
+        var penalty = 0
+        for (f in findings) {
+            penalty += when (f.severity) {
+                Severity.CRITICAL -> 25
+                Severity.HIGH -> 15
+                Severity.MEDIUM -> 8
+                Severity.LOW -> 3
+                Severity.INFO -> 0
+            }
+        }
+        return (100 - penalty).coerceIn(10, 100)
+    }
+
     fun run(
         readiness: DeviceReadiness,
         importedRawText: String,
         generatedUtc: String,
+        extraFindings: List<Finding> = emptyList(),
         startMillis: Long = System.currentTimeMillis(),
         endMillisProvider: () -> Long = { System.currentTimeMillis() },
     ): PipelineResult {
@@ -216,14 +231,14 @@ object AssessmentPipeline {
         )
 
         val (formatLabel, imported) = Parsers.parseImportedAuto(importedRawText)
-        val combined = posture + imported
+        val combined = posture + extraFindings + imported
         stages += PipelineStageState(
             id = "normalize",
             title = "Normalize",
             status = "COMPLETED",
             inputCount = combined.size,
             outputCount = combined.size,
-            notes = "Normalized ${posture.size} posture + ${imported.size} imported ($formatLabel) findings.",
+            notes = "Normalized ${posture.size} posture + ${extraFindings.size} live + ${imported.size} imported ($formatLabel) findings.",
         )
 
         val (deduped, baseMetrics) = deduplicate(combined)
