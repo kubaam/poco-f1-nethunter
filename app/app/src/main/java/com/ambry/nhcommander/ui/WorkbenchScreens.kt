@@ -130,6 +130,14 @@ fun WorkbenchApp(viewModel: WorkbenchViewModel) {
         onSelectKitCategory = viewModel::selectHackKitCategory,
         onSelectKitTool = viewModel::selectHackKitTool,
         onRunKit = viewModel::runHackKit,
+        onSetArsenalIface = viewModel::setArsenalIface,
+        onArmMonitor = viewModel::armMonitor,
+        onScanArsenal = viewModel::scanArsenalTargets,
+        onSelectArsenalTarget = viewModel::selectArsenalTarget,
+        onRogueAp = viewModel::runRogueAp,
+        onDeauth = viewModel::runDeauth,
+        onHandshake = viewModel::runHandshakeCapture,
+        onBeacon = viewModel::runBeaconFlood,
     )
 }
 
@@ -172,6 +180,14 @@ fun WorkbenchScaffold(
     onSelectKitCategory: (String) -> Unit,
     onSelectKitTool: (String) -> Unit,
     onRunKit: (List<HackKitTool>) -> Unit,
+    onSetArsenalIface: (String) -> Unit,
+    onArmMonitor: (Boolean) -> Unit,
+    onScanArsenal: () -> Unit,
+    onSelectArsenalTarget: (com.ambry.nhcommander.model.WirelessNetworkSummary) -> Unit,
+    onRogueAp: () -> Unit,
+    onDeauth: () -> Unit,
+    onHandshake: () -> Unit,
+    onBeacon: () -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
     Scaffold(
@@ -269,7 +285,7 @@ fun WorkbenchScaffold(
             )
 
             // 5-Step Wizard Progress Bar
-            if (state.activeTab != WorkbenchTab.HACKKIT) {
+            if (state.activeTab != WorkbenchTab.HACKKIT && state.activeTab != WorkbenchTab.ARSENAL) {
                 WizardBar(
                     activeStep = state.wizardStep,
                     onSelectStep = onSetWizardStep,
@@ -323,6 +339,18 @@ fun WorkbenchScaffold(
                         onSelectDiscoveredDevice = onSelectDiscoveredDevice,
                         onOpenCustomDialog = { onToggleCustomTargetDialog(true) },
                         onRunCheck = onRunCheck,
+                    )
+                    WorkbenchTab.ARSENAL -> ArsenalTab(
+                        state = state,
+                        onSetIface = onSetArsenalIface,
+                        onArm = onArmMonitor,
+                        onScan = onScanArsenal,
+                        onSelectTarget = onSelectArsenalTarget,
+                        onRogueAp = onRogueAp,
+                        onDeauth = onDeauth,
+                        onHandshake = onHandshake,
+                        onBeacon = onBeacon,
+                        onStop = onStop,
                     )
                     WorkbenchTab.HACKKIT -> HackKitTab(
                         kit = state.hackKit,

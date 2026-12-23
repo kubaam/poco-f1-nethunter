@@ -1,5 +1,12 @@
 # Changelog
 
+## v2.5.0 — Wi-Fi Arsenal (one-tap offensive tools, no AI)
+
+- New **Arsenal** tab: pick the adapter, Scan, pick a target, attack. No typing, no AI.
+- **Evil Twin captive portal** works on the POCO F1 internal chip (AP mode): a fake copy of the chosen network with a login page that records the Wi-Fi password clients type. Verified end-to-end on device; Stop tears it down and restarts the paused chroot dnsmasq.
+- **Deauth**, **WPA handshake / PMKID capture** and **beacon flood** are built and ready, but the internal chip has no monitor/injection, so the app probes for it and keeps those disabled until a monitor-capable USB adapter is attached.
+- Every attack previews its exact command in Preview Only mode and is logged in the audit history.
+
 ## v2.4.0 — Hack Kit: 75 Tools, One Tab Each
 
 - New **Hack Kit** tab: AI & privacy, Secrets, Access, Supply chain and Recovery. Every tool has its own tab with a plain-English explanation, ready-made files and an AI prompt.

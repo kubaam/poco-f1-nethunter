@@ -1046,8 +1046,104 @@ class WorkbenchViewModel(
         _uiState.update { it.copy(showHelpSheet = show) }
     }
 
+    private var arsenalJob: kotlinx.coroutines.Job? = null
+
+    fun setArsenalIface(iface: String) {
+        CommandSanitizer.sanitizeInterface(iface)?.let { clean -> _uiState.update { it.copy(arsenalIface = clean, arsenalMonitorCapable = null) } }
+    }
+
+    fun selectArsenalTarget(net: com.ambry.nhcommander.model.WirelessNetworkSummary) {
+        _uiState.update { it.copy(arsenalTarget = net, bannerMessage = "Target: ${net.ssid} (${net.bssid}, ch ${net.channel})") }
+    }
+
+    /** Monitor mode on the arsenal interface; attacks need it on. */
+    fun armMonitor(enable: Boolean) {
+        toggleMonitorMode(_uiState.value.arsenalIface, enable)
+        _uiState.update { it.copy(arsenalMonitor = enable) }
+    }
+
+    /** Checks whether the chosen adapter can do monitor mode (needed for deauth/handshake/beacon). */
+    fun probeArsenalMonitor() {
+        if (_uiState.value.arsenalRunning != null || _uiState.value.dryRunMode) return
+        viewModelScope.launch {
+            val iface = _uiState.value.arsenalIface
+            val out = getMutex("phy:$iface").withLock {
+                activeExecutor().runChroot(CommandSanitizer.buildMonitorProbe(iface)).getOrDefault(emptyList())
+            }
+            val capable = out.any { it.trim() == "MON_OK" }
+            _uiState.update { it.copy(arsenalMonitorCapable = capable) }
+        }
+    }
+
+    fun scanArsenalTargets() {
+        if (_uiState.value.arsenalRunning != null) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(busy = true, liveStatusHeadline = "Scanning nearby Wi-Fi…") }
+            // wlan0 stays managed, so it can scan while the arsenal interface is in monitor mode.
+            val lines = activeExecutor().runChroot("iw dev wlan0 scan dump 2>/dev/null || iw dev wlan0 scan 2>/dev/null").getOrDefault(emptyList())
+            val nets = Parsers.parseWirelessInventory(lines)
+            _uiState.update {
+                it.copy(busy = false, wifiInventory = nets.ifEmpty { it.wifiInventory },
+                    bannerMessage = if (nets.isEmpty()) "No networks found — is Wi-Fi on?" else "Found ${nets.size} networks. Pick a target.")
+            }
+            if (_uiState.value.arsenalMonitorCapable == null) probeArsenalMonitor()
+        }
+    }
+
+    fun runDeauth() {
+        val t = _uiState.value.arsenalTarget ?: run { banner("Pick a target network first."); return }
+        startArsenal("deauth", "Deauth ${t.ssid}", CommandSanitizer.buildDeauth(_uiState.value.arsenalIface, t.bssid, t.channel),
+            "Stop ends it. Clients reconnect on their own.", needsMonitor = true)
+    }
+
+    fun runHandshakeCapture() {
+        val t = _uiState.value.arsenalTarget ?: run { banner("Pick a target network first."); return }
+        startArsenal("handshake", "Capture handshake ${t.ssid}",
+            CommandSanitizer.buildHandshakeCapture(_uiState.value.arsenalIface, t.bssid, t.channel), "Capture file stays in /tmp.", needsMonitor = true)
+    }
+
+    fun runBeaconFlood() {
+        val chan = _uiState.value.arsenalTarget?.channel ?: ""
+        startArsenal("beacon", "Beacon flood", CommandSanitizer.buildBeaconFlood(_uiState.value.arsenalIface, chan), "Stop ends it. Nothing persists.", needsMonitor = true)
+    }
+
+    /** Evil-twin captive-portal rogue AP; works on the internal chip (AP mode, no monitor needed). */
+    fun runRogueAp() {
+        val ssid = _uiState.value.arsenalTarget?.ssid ?: "Free WiFi"
+        val chan = _uiState.value.arsenalTarget?.channel ?: "6"
+        startArsenal("rogue_ap", "Rogue AP ($ssid)", CommandSanitizer.buildRogueAp(_uiState.value.arsenalIface, ssid, chan),
+            "Stop tears it down and restores the adapter.", needsMonitor = false)
+    }
+
+    private fun banner(msg: String) = _uiState.update { it.copy(bannerMessage = msg) }
+
+    private fun startArsenal(id: String, label: String, cmd: String?, rollback: String, needsMonitor: Boolean) {
+        if (cmd == null) { banner("Could not build the command for $label."); return }
+        if (_uiState.value.arsenalRunning != null) { banner("Stop the running action first."); return }
+        if (_uiState.value.dryRunMode) {
+            appendLog("[PREVIEW] $label: $cmd")
+            recordAudit("arsenal_$id", _uiState.value.arsenalTarget?.bssid ?: _uiState.value.arsenalIface, ExecutionMode.DRY_RUN, AuditDecision.PREVIEWED, "Preview $label", rollback)
+            _uiState.update { it.copy(bannerMessage = "Preview only: $cmd") }
+            return
+        }
+        if (needsMonitor && !_uiState.value.arsenalMonitor) { banner("Turn Monitor mode on first (Arm)."); return }
+        arsenalJob = viewModelScope.launch {
+            _uiState.update { it.copy(busy = true, arsenalRunning = id, bannerMessage = null, liveStatusHeadline = "$label…") }
+            appendLog("$ $cmd")
+            val exec = activeExecutor()
+            val demo = _uiState.value.demoFixtureMode
+            getMutex("phy:${_uiState.value.arsenalIface}").withLock {
+                exec.streamChroot(cmd, { appendLog(it) }, {})
+            }
+            _uiState.update { it.copy(busy = false, arsenalRunning = null, liveStatusHeadline = "$label finished") }
+            recordAudit("arsenal_$id", _uiState.value.arsenalTarget?.bssid ?: _uiState.value.arsenalIface,
+                if (demo) ExecutionMode.MOCKED else ExecutionMode.LIVE, AuditDecision.COMPLETED, label, rollback)
+        }
+    }
+
     fun stopActiveCommand() {
         hackKitJob?.cancel()
+        arsenalJob?.cancel()
         updateHackKit { kit ->
             kit.copy(runs = kit.runs.filterValues { it.phase != HackKitPhase.WAITING }.mapValues { (_, run) ->
                 if (run.phase == HackKitPhase.RUNNING) run.copy(phase = HackKitPhase.FAILED, lines = run.lines + "Stopped by you.") else run
@@ -1055,7 +1151,7 @@ class WorkbenchViewModel(
         }
         viewModelScope.launch {
             liveExecutor.stopActive()
-            _uiState.update { it.copy(busy = false, liveStatusHeadline = "Stopped") }
+            _uiState.update { it.copy(busy = false, arsenalRunning = null, liveStatusHeadline = "Stopped") }
             appendLog("[*] Task stopped by user.")
         }
     }
