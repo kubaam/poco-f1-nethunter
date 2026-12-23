@@ -508,7 +508,8 @@
   "runsOnPhone": true,
   "storageMb": 170,
   "files": [
-   "PLAN.md"
+   "PLAN.md",
+   "orgs.sh"
   ]
  },
  {

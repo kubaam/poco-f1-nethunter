@@ -1,7 +1,8 @@
 export HOME="$HK_WORK" XDG_DATA_HOME="$HK_WORK" XDG_CACHE_HOME="$HK_WORK" TMPDIR="$HK_WORK" SHARED_SECRET COOKIE_SECRET IDP_CLIENT_SECRET=placeholder
 SHARED_SECRET="$(openssl rand -base64 32)" COOKIE_SECRET="$(openssl rand -base64 32)"
 accepts() { # anything wrong in the file or in a rule is reported at the start
-  timeout 20 pomerium --config "$1" >"$HK_WORK/pomerium.log" 2>&1 || true
+  # Its own network without any connection: some of its ports listen on every interface.
+  timeout 20 unshare -n sh -c 'ip link set lo up; exec pomerium --config "$1"' sh "$1" >"$HK_WORK/pomerium.log" 2>&1 || true
   grep '"grpc-port"' "$HK_WORK/pomerium.log" >/dev/null || return 1
   if grep -E '^Error: (config|error creating)' "$HK_WORK/pomerium.log"; then return 1; fi
 }

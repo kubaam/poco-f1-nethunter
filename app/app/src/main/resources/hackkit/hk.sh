@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
 # Hack Kit runner. Usage: HK_ID=<tool> bash hk.sh (installs once, then runs the demo)
-# Each tool owns /root/hackkit/<tool>. Practice data sits in /var/tmp/hackkit, because the
+# Each tool owns /root/hackkit/<tool>. Practice data sits in /var/lib/hackkit, because the
 # postgres user cannot enter /root; "work" inside the tool folder links there.
 set -euo pipefail
 export HK_ROOT=/root/hackkit
-export HK_BIN="$HK_ROOT/bin" HK_DIR="$HK_ROOT/$HK_ID" HK_WORK="/var/tmp/hackkit/$HK_ID"
+export HK_BIN="$HK_ROOT/bin" HK_DIR="$HK_ROOT/$HK_ID" HK_WORK="/var/lib/hackkit/$HK_ID"
 export PATH="$HK_BIN:$HK_DIR/.venv/bin:$HK_DIR/node_modules/.bin:$PATH"
 export DEBIAN_FRONTEND=noninteractive UV_PYTHON_INSTALL_DIR="$HK_ROOT/python" UV_NO_CACHE=1
 export UV_LINK_MODE=copy PYTHONWARNINGS=ignore npm_config_cache="$HK_ROOT/cache/npm" npm_config_update_notifier=false
 mkdir -p "$HK_BIN" "$HK_DIR" "$HK_ROOT/cache"
+install -d -o root -g root -m 0711 /var/lib/hackkit # only root may create entries here
 
 say() { printf '\n> %s\n' "$*"; }
 

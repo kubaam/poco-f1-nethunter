@@ -11,5 +11,6 @@
 https://localhost:18443 {
 	# For a real public name, replace the address above and delete "tls internal".
 	tls internal
+	bind 127.0.0.1 # practice only: delete this line so others can reach it
 	reverse_proxy 127.0.0.1:18081
 }
