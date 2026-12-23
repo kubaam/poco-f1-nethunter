@@ -77,6 +77,13 @@ class HackKitTest {
     }
 
     @Test
+    fun pythonAndNpmPackagesHaveExactVersions() {
+        val lines = HackKitCatalog.tools.flatMap { HackKitCatalog.installScript(it).lines() }
+        lines.filter { it.startsWith("hk_py ") }.flatMap { it.split(" ").drop(2) }.forEach { assertTrue(it, "==" in it) }
+        lines.filter { it.startsWith("hk_npm ") }.flatMap { it.split(" ").drop(1) }.forEach { assertTrue(it, it.lastIndexOf('@') > 0) }
+    }
+
+    @Test
     fun categoryRunContinuesAfterFailure() = runTest {
         val executor = RecordingExecutor(failing = setOf("guardrails-ai"))
         val vm = WorkbenchViewModel(liveExecutor = executor, initialDryRun = false)
