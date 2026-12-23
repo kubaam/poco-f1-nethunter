@@ -47,6 +47,7 @@ internal fun ArsenalTab(
     onScan: () -> Unit,
     onSelectTarget: (WirelessNetworkSummary) -> Unit,
     onRogueAp: () -> Unit,
+    onEnterprise: () -> Unit,
     onDeauth: () -> Unit,
     onHandshake: () -> Unit,
     onBeacon: () -> Unit,
@@ -131,6 +132,8 @@ internal fun ArsenalTab(
                 Text("Works on this phone (fake AP, no monitor needed):", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = NhGreen)
                 AttackButton("Evil Twin captive portal (steal Wi-Fi password)", "arsenal_rogue", enabled = !running, preview = state.dryRunMode, onClick = onRogueAp)
                 Text("Makes a fake copy of the picked network with a login page. No monitor mode used.", fontSize = 11.sp, color = cs.onSurfaceVariant)
+                AttackButton("Enterprise catcher (grab 802.1X login hash)", "arsenal_enterprise", enabled = !running && hasTarget, preview = state.dryRunMode, onClick = onEnterprise)
+                Text("Fake company Wi-Fi; a device signing in leaks its username and password hash. Needs a target.", fontSize = 11.sp, color = cs.onSurfaceVariant)
 
                 Text("Need an adapter with monitor mode:", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = if (monitorCapable) NhGreen else NhAmber)
                 AttackButton("Deauth (kick clients off)", "arsenal_deauth", enabled = !running && hasTarget && monitorCapable, preview = state.dryRunMode, onClick = onDeauth)

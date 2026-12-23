@@ -11,8 +11,8 @@ android {
         applicationId = "com.ambry.nhcommander"
         minSdk = 26
         targetSdk = 34
-        versionCode = 7
-        versionName = "2.5.0-arsenal"
+        versionCode = 8
+        versionName = "2.5.1-arsenal"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 

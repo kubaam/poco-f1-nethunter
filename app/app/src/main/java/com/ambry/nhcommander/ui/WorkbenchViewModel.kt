@@ -1115,6 +1115,14 @@ class WorkbenchViewModel(
             "Stop tears it down and restores the adapter.", needsMonitor = false)
     }
 
+    /** Fake WPA-Enterprise AP that captures login hashes; AP mode, no monitor needed. */
+    fun runEnterpriseCatch() {
+        val t = _uiState.value.arsenalTarget ?: run { banner("Pick the enterprise network to copy first."); return }
+        startArsenal("enterprise", "Enterprise catcher (${t.ssid})",
+            CommandSanitizer.buildEnterpriseCatch(_uiState.value.arsenalIface, t.ssid, t.channel),
+            "Stop restores the adapter. Captured hashes stay in the log only.", needsMonitor = false)
+    }
+
     private fun banner(msg: String) = _uiState.update { it.copy(bannerMessage = msg) }
 
     private fun startArsenal(id: String, label: String, cmd: String?, rollback: String, needsMonitor: Boolean) {

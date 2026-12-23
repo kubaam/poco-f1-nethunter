@@ -1,5 +1,9 @@
 # Changelog
 
+## v2.5.1 — Arsenal: WPA-Enterprise credential catcher
+
+- New **Enterprise catcher** button: a fake 802.1X AP (hostapd-wpe) named after the chosen network. A device that tries to sign in leaks its username and MSCHAPv2 hash, which show live. AP mode, no monitor and no DHCP. Verified on device; Stop restores the adapter.
+
 ## v2.5.0 — Wi-Fi Arsenal (one-tap offensive tools, no AI)
 
 - New **Arsenal** tab: pick the adapter, Scan, pick a target, attack. No typing, no AI.

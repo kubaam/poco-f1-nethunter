@@ -50,6 +50,11 @@ class ArsenalTest {
         assertNull(CommandSanitizer.buildDeauth("wlan1; rm -rf /", "AA:BB:CC:DD:EE:FF", "6"))
         assertNull(CommandSanitizer.buildHandshakeCapture("wlan1", "AA:BB:CC:DD:EE:FF", "abc"))
         assertTrue(CommandSanitizer.buildBeaconFlood("wlan1", "")!!.contains("mdk4 'wlan1' b"))
+        val ent = CommandSanitizer.buildEnterpriseCatch("wlan1", "Corp/Guest", "6")!!
+        assertTrue(ent, ent.contains("hostapd-wpe") && ent.contains("SSID='Corp/Guest'"))
+        assertNull(CommandSanitizer.buildEnterpriseCatch("wlan1; id", "Corp", "6"))
+        val rogue = CommandSanitizer.buildRogueAp("wlan1", "Home", "6")!!
+        assertTrue(rogue, rogue.contains("hostapd /tmp/nh_hostapd.conf") && rogue.contains("SSID='Home'"))
         assertNull(CommandSanitizer.sanitizeChannel("300"))
         assertEquals(6, CommandSanitizer.sanitizeChannel("6"))
         assertNull(CommandSanitizer.sanitizeBssid("gg:bb:cc:dd:ee:ff"))
