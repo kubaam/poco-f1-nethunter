@@ -64,6 +64,8 @@ class LibsuCommandExecutor : CommandExecutor {
             echo "SVC_bluetooth=$(pgrep -x bluetoothd >/dev/null 2>&1 && echo 1 || echo 0)"
             echo "SVC_dbus=$(pgrep -x dbus-daemon >/dev/null 2>&1 && echo 1 || echo 0)"
             echo "SVC_nh-panel=$(pgrep -f nh-panel >/dev/null 2>&1 && echo 1 || echo 0)"
+            echo "KEX=$(pgrep -f 'Xtigervnc|Xvnc' >/dev/null 2>&1 && echo 1 || echo 0)"
+            echo "USB=$(ls /config/usb_gadget/g1/configs/b.1/ 2>/dev/null | grep -E 'function|rndis|hid|mass|ffs' | tr '\n' ',' | sed 's/,$//' || echo none)"
             echo "---IW_DEV---"
             iw dev 2>/dev/null || true
             echo "---IW_LIST---"
@@ -143,6 +145,18 @@ class LibsuCommandExecutor : CommandExecutor {
             bluetoothSummary = btSummary,
         )
 
+        val nhToolsList = listOf(
+            "nmap", "aircrack-ng", "airodump-ng", "wifite", "hcxdumptool",
+            "bettercap", "responder", "sqlmap", "hydra", "nikto", "gobuster",
+            "ffuf", "msfconsole", "macchanger", "tcpdump", "tshark", "kismet",
+            "bluetoothctl", "hcitool", "tigervncserver", "python3", "curl",
+            "openssl", "arpspoof", "mitmproxy", "wpscan", "john", "hashcat",
+        )
+        val installedTools = if (kv["CHR"] == "yes") probeChrootBinaries(nhToolsList) else emptyMap()
+        val usbSummary = kv["USB"].orEmpty().ifBlank { "ConfigFS ready" }.let { rawUsb ->
+            if (rawUsb == "none") "ConfigFS idle" else rawUsb
+        }
+
         DeviceReadiness(
             kernel = kv["KRN"].orEmpty().ifBlank { System.getProperty("os.version") ?: "unknown" },
             cryptoState = kv["CRP"].orEmpty().ifBlank { "unknown" },
@@ -161,6 +175,10 @@ class LibsuCommandExecutor : CommandExecutor {
             rfAdapters = rfAdapters,
             services = services,
             listeningPorts = listeners,
+            kexRunning = kv["KEX"] == "1",
+            usbGadgetSummary = usbSummary,
+            installedToolsCount = installedTools.count { it.value },
+            installedTools = installedTools,
             provenance = Provenance.HARDWARE,
         )
     }
@@ -289,20 +307,39 @@ class FixtureCommandExecutor(
         )
     )
 
-    override suspend fun runChroot(innerCommand: String): Result<List<String>> = Result.success(
-        listOf(
-            "[MOCKED_FIXTURE] Chroot diagnostic simulated: $innerCommand",
-            "BSS 00:11:22:33:44:55(on wlan0)",
-            "\tSSID: Home-Wi-Fi-Secure",
-            "\tsignal: -48.00 dBm",
-            "\tDS Parameter set: channel 36",
-            "\tRSN: * Version: 1",
-            "BSS 66:77:88:99:aa:bb(on wlan0)",
-            "\tSSID: Guest-Open",
-            "\tsignal: -67.00 dBm",
-            "\tDS Parameter set: channel 6",
-        )
-    )
+    override suspend fun runChroot(innerCommand: String): Result<List<String>> {
+        val lines = when {
+            innerCommand.contains("NH_TOOLS") -> listOf(
+                "===KALI_CHROOT===",
+                "Linux kali 4.9.337-perf-nethunter #2 aarch64",
+                "===NH_TOOLS===",
+                "OK:nmap", "OK:aircrack-ng", "OK:wifite", "OK:hcxdumptool",
+                "OK:bettercap", "OK:responder", "OK:sqlmap", "OK:nikto",
+                "OK:gobuster", "OK:ffuf", "OK:msfconsole", "OK:macchanger",
+                "OK:tcpdump", "OK:tshark", "OK:kismet", "OK:tigervncserver",
+            )
+            innerCommand.contains("USB_CONFIGFS") -> listOf(
+                "===USB_CONFIGFS===",
+                "GADGET:/config/usb_gadget/g1 UDC=a600000.dwc3 FUNCS=ffs.adb",
+                "===HID_NODES===",
+                "NO_HIDG",
+            )
+            innerCommand.contains("KEX_STATUS") -> listOf("===KEX_STATUS===", "KEX_DOWN")
+            else -> listOf(
+                "[MOCKED_FIXTURE] Chroot diagnostic simulated: $innerCommand",
+                "BSS 00:11:22:33:44:55(on wlan0)",
+                "\tSSID: Home-Wi-Fi-Secure",
+                "\tsignal: -48.00 dBm",
+                "\tDS Parameter set: channel 36",
+                "\tRSN: * Version: 1",
+                "BSS 66:77:88:99:aa:bb(on wlan0)",
+                "\tSSID: Guest-Open",
+                "\tsignal: -67.00 dBm",
+                "\tDS Parameter set: channel 6",
+            )
+        }
+        return Result.success(lines)
+    }
 
     override suspend fun streamChroot(
         innerCommand: String,
@@ -340,6 +377,17 @@ class FixtureCommandExecutor(
                 "nh-panel" to true,
             ),
             listeningPorts = listOf("127.0.0.1:8777", "127.0.0.1:5432"),
+            kexRunning = false,
+            usbGadgetSummary = "ffs.adb (ConfigFS ready)",
+            installedToolsCount = 28,
+            installedTools = mapOf(
+                "nmap" to true, "aircrack-ng" to true, "wifite" to true, "hcxdumptool" to true,
+                "bettercap" to true, "responder" to true, "sqlmap" to true, "hydra" to true,
+                "nikto" to true, "gobuster" to true, "ffuf" to true, "msfconsole" to true,
+                "macchanger" to true, "tcpdump" to true, "tshark" to true, "kismet" to true,
+                "tigervncserver" to true, "mitmproxy" to true, "wpscan" to true, "john" to true,
+                "hashcat" to true,
+            ),
             provenance = Provenance.MOCKED_FIXTURE,
         )
 

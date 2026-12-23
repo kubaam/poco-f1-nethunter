@@ -1,4 +1,4 @@
-"""Defensive guardrails: explicit target allowlist validation and UTC audit logging."""
+"""Defensive guardrails: target syntax validation and UTC audit logging."""
 from __future__ import annotations
 
 import ipaddress
@@ -8,7 +8,7 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
-from models import AllowlistRule, AuditDecision, AuditLogEntry, ExecutionMode
+from models import AuditDecision, AuditLogEntry, ExecutionMode
 
 _SHELL_META_RE = re.compile(r"[;&|`$><\\\n\r\t\x00'\"\(\)\{\}\[\]*?~!]")
 _HOSTNAME_RE = re.compile(
@@ -41,60 +41,6 @@ def validate_target_syntax(raw: str) -> str:
     if _HOSTNAME_RE.fullmatch(cleaned):
         return cleaned.lower()
     raise ValueError(f"Invalid IP, CIDR, or hostname format: '{cleaned}'.")
-
-
-class TargetAllowlist:
-    """Explicit target scope gate. Blocks any target not explicitly allowlisted."""
-
-    def __init__(self, initial_rules: list[AllowlistRule] | None = None) -> None:
-        self._rules: dict[str, AllowlistRule] = {}
-        defaults = initial_rules or [
-            AllowlistRule("127.0.0.1/32", "local-loopback-v4", utc_now_iso()),
-            AllowlistRule("::1/128", "local-loopback-v6", utc_now_iso()),
-            AllowlistRule("localhost", "local-host", utc_now_iso()),
-        ]
-        for r in defaults:
-            self.add(r.value, r.label, r.added_utc or utc_now_iso())
-
-    def add(self, value: str, label: str = "lab-target", added_utc: str = "") -> AllowlistRule:
-        norm = validate_target_syntax(value)
-        rule = AllowlistRule(value=norm, label=label.strip() or "lab-target", added_utc=added_utc or utc_now_iso())
-        self._rules[norm] = rule
-        return rule
-
-    def remove(self, value: str) -> bool:
-        norm = validate_target_syntax(value)
-        return self._rules.pop(norm, None) is not None
-
-    def list_rules(self) -> list[AllowlistRule]:
-        return list(self._rules.values())
-
-    def is_allowed(self, target: str) -> tuple[bool, str]:
-        try:
-            norm = validate_target_syntax(target)
-        except ValueError as exc:
-            return False, str(exc)
-
-        if norm in self._rules:
-            return True, f"Matched exact allowlist rule '{norm}'."
-
-        # Check IP / CIDR containment against all network rules.
-        try:
-            cand_net = ipaddress.ip_network(norm, strict=False)
-            for rule_val in self._rules:
-                try:
-                    allowed_net = ipaddress.ip_network(rule_val, strict=False)
-                except ValueError:
-                    continue
-                if cand_net.version == allowed_net.version and cand_net.subnet_of(allowed_net):
-                    return True, f"Target {norm} is within allowlisted scope {rule_val}."
-        except ValueError:
-            pass
-
-        return False, (
-            f"Target '{norm}' is outside the explicit lab allowlist. "
-            "Add it to the allowlist before running any active check."
-        )
 
 
 class AuditLogger:

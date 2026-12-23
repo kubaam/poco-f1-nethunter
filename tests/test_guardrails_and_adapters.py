@@ -1,28 +1,30 @@
-"""Tests for allowlist enforcement, audit logging, and pinned adapter SHA-256 checks."""
+"""Tests for target syntax validation, audit logging, and pinned adapter SHA-256 checks."""
 from __future__ import annotations
 
 import sys
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "nh-panel"))
 
 from adapters import check_adapters, sha256_file  # noqa: E402
-from guardrails import AuditLogger, TargetAllowlist  # noqa: E402
-from models import AllowlistRule, AuditDecision, ExecutionMode  # noqa: E402
+from guardrails import AuditLogger, validate_target_syntax  # noqa: E402
+from models import AuditDecision, ExecutionMode  # noqa: E402
 
 
-def test_allowlist_blocks_out_of_scope_and_metacharacters() -> None:
-    al = TargetAllowlist([AllowlistRule("192.168.10.0/24", "lab-lan")])
-    ok, _ = al.is_allowed("192.168.10.55")
-    assert ok
+def test_validate_target_syntax_accepts_any_valid_target_and_blocks_metacharacters() -> None:
+    assert validate_target_syntax("192.168.10.55") == "192.168.10.55"
+    assert validate_target_syntax("8.8.8.8") == "8.8.8.8"
+    assert validate_target_syntax("10.0.0.0/24") == "10.0.0.0/24"
+    assert validate_target_syntax("Example.COM") == "example.com"
 
-    bad, msg = al.is_allowed("192.168.11.55")
-    assert not bad
-    assert "outside" in msg.lower()
+    with pytest.raises(ValueError):
+        validate_target_syntax("192.168.10.5;whoami")
 
-    inj, _ = al.is_allowed("192.168.10.5;whoami")
-    assert not inj
+    with pytest.raises(ValueError):
+        validate_target_syntax("")
 
 
 def test_audit_logger_persists_jsonl(tmp_path: Path) -> None:

@@ -34,7 +34,7 @@ if [ "$ACTION" != "--status" ]; then
 
   if [ -f /opt/nh-panel/app.py ]; then
     pgrep -f "/opt/nh-panel/app.py" >/dev/null 2>&1 || \
-      NH_PANEL_HOST=127.0.0.1 nohup python3 /opt/nh-panel/app.py >/tmp/nhpanel.log 2>&1 &
+      NH_PANEL_HOST=127.0.0.1 nohup python3 /opt/nh-panel/app.py </dev/null >/tmp/nhpanel.log 2>&1 &
   fi
 fi
 

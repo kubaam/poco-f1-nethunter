@@ -3,9 +3,9 @@
 
 Guardrails:
   - Binds 127.0.0.1:8777 by default; non-loopback binds require NH_PANEL_TOKEN bearer auth.
-  - Strict explicit target allowlist enforcement before any active check.
+  - Target syntax validation (IP, CIDR, or RFC-1123 hostname; rejects shell metacharacters).
   - Dry-run preview mode supported across all checks; subprocess calls use argv lists (shell=False).
-  - Structured UTC audit logging for every preview, allowlist block, execution, and export.
+  - Structured UTC audit logging for every preview, validation block, execution, and export.
 """
 from __future__ import annotations
 
@@ -29,7 +29,7 @@ if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
 from adapters import check_adapters
-from guardrails import AuditLogger, TargetAllowlist
+from guardrails import AuditLogger, validate_target_syntax
 from models import AuditDecision, DeviceInventory, ExecutionMode
 from pipeline import export_json, export_markdown, export_sarif, run_pipeline
 
@@ -94,13 +94,73 @@ CHECKS: dict[str, CheckDefinition] = {
     ),
     "tls_audit": CheckDefinition(
         id="tls_audit",
-        title="Allowlisted TLS & Certificate Audit",
+        title="TLS & Certificate Audit",
         category="TLS Posture",
-        what_it_checks="Inspects negotiated TLS version and X.509 certificate expiry on an allowlisted host:443.",
+        what_it_checks="Inspects negotiated TLS version and X.509 certificate expiry on target host:443.",
         risk_context="Flags expired certificates or legacy TLS versions on lab services.",
         safe_rollback="Read-only TLS handshake; no state modified on target.",
         requires_target=True,
-        command_preview="openssl s_client -connect <allowlisted-target>:443 -servername <allowlisted-target>",
+        command_preview="openssl s_client -connect <target>:443 -servername <target>",
+    ),
+    "nh_tools_inventory": CheckDefinition(
+        id="nh_tools_inventory",
+        title="NetHunter Kali Suite Inventory",
+        category="NetHunter Suite",
+        what_it_checks="Verifies installed Kali NetHunter tools (nmap, aircrack-ng, wifite, hcxdumptool, bettercap, responder, sqlmap, hydra, nikto, gobuster, ffuf, msfconsole, macchanger, tcpdump, tshark, kismet, tigervncserver, mitmproxy, john, hashcat).",
+        risk_context="Confirms every NetHunter module is available before starting an audit.",
+        safe_rollback="Read-only binary lookup; makes zero system changes.",
+        requires_target=False,
+        command_preview="which nmap aircrack-ng wifite bettercap msfconsole sqlmap nikto tshark ...",
+    ),
+    "nh_kex_status": CheckDefinition(
+        id="nh_kex_status",
+        title="KeX Desktop (VNC :1) Status",
+        category="NetHunter Suite",
+        what_it_checks="Checks TigerVNC KeX session status and localhost port 5901 binding.",
+        risk_context="Ensures desktop VNC is bound to 127.0.0.1 rather than exposed on Wi-Fi.",
+        safe_rollback="Read-only process and socket check.",
+        requires_target=False,
+        command_preview="pgrep -af Xtigervnc; ss -tuln | grep 590",
+    ),
+    "nh_usb_arsenal": CheckDefinition(
+        id="nh_usb_arsenal",
+        title="USB Arsenal & ConfigFS Gadgets",
+        category="NetHunter Suite",
+        what_it_checks="Inspects /config/usb_gadget profiles, UDC state, and /dev/hidg* devices.",
+        risk_context="Verifies USB gadget capabilities without disrupting ADB connectivity.",
+        safe_rollback="Read-only sysfs/configfs inspection.",
+        requires_target=False,
+        command_preview="ls /config/usb_gadget; ls /dev/hidg*",
+    ),
+    "nh_wifi_suite": CheckDefinition(
+        id="nh_wifi_suite",
+        title="Wi-Fi Toolkit & Monitor Readiness",
+        category="NetHunter Suite",
+        what_it_checks="Checks iw dev interfaces and installed wireless tools (aircrack-ng, wifite, hcxdumptool, kismet, macchanger).",
+        risk_context="Confirms driver capabilities and tool readiness before passive surveys.",
+        safe_rollback="Read-only wireless capability check.",
+        requires_target=False,
+        command_preview="iw dev; which aircrack-ng airodump-ng wifite hcxdumptool kismet",
+    ),
+    "nh_packet_summary": CheckDefinition(
+        id="nh_packet_summary",
+        title="Interface Packet & Traffic Summary",
+        category="NetHunter Suite",
+        what_it_checks="Collects non-intrusive interface packet/error counters via ip -s link.",
+        risk_context="Detects interface drops, RX/TX errors, or unexpected traffic spikes.",
+        safe_rollback="Read-only kernel counter read.",
+        requires_target=False,
+        command_preview="ip -s link show",
+    ),
+    "nh_nmap_recon": CheckDefinition(
+        id="nh_nmap_recon",
+        title="Nmap Top-25 Service Recon",
+        category="Network Posture",
+        what_it_checks="Runs a fast read-only Nmap top-25 TCP connect scan against the target.",
+        risk_context="Identifies open services on lab hosts or routers.",
+        safe_rollback="Read-only TCP connect probe; modifies no target configuration.",
+        requires_target=True,
+        command_preview="nmap -sT --top-ports 25 -Pn -T4 <target>",
     ),
 }
 
@@ -186,7 +246,6 @@ class WorkbenchState:
         auth_token: str | None = None,
     ) -> None:
         self.host = host
-        self.allowlist = TargetAllowlist()
         self.audit = AuditLogger(audit_log_path)
         self.auth_token = auth_token if auth_token is not None else os.environ.get("NH_PANEL_TOKEN", "")
         self.require_auth = self._is_non_loopback(host)
@@ -207,8 +266,10 @@ class WorkbenchState:
 
         effective_target = target.strip() or "127.0.0.1"
         if check.requires_target:
-            ok, reason = self.allowlist.is_allowed(effective_target)
-            if not ok:
+            try:
+                effective_target = validate_target_syntax(effective_target)
+            except ValueError as exc:
+                reason = str(exc)
                 entry = self.audit.record(
                     action_id=check.id,
                     target=effective_target,
@@ -217,9 +278,9 @@ class WorkbenchState:
                     summary=reason,
                     rollback_hint=check.safe_rollback,
                 )
-                return 403, {"error": reason, "audit_entry": entry.to_dict()}
+                return 400, {"error": reason, "audit_entry": entry.to_dict()}
 
-        preview_cmd = check.command_preview.replace("<allowlisted-target>", effective_target)
+        preview_cmd = check.command_preview.replace("<target>", effective_target)
         if dry_run:
             entry = self.audit.record(
                 action_id=check.id,
@@ -292,7 +353,92 @@ class WorkbenchState:
                         )
             except Exception as exc:  # noqa: BLE001 - surface TLS diagnostic cleanly
                 return f"TLS handshake check on {host_only}:443 -> {exc}"
+        if check_id == "nh_tools_inventory":
+            tools = (
+                "nmap", "aircrack-ng", "airodump-ng", "wifite", "hcxdumptool",
+                "bettercap", "responder", "sqlmap", "hydra", "nikto", "gobuster",
+                "ffuf", "msfconsole", "macchanger", "tcpdump", "tshark", "kismet",
+                "bluetoothctl", "hcitool", "tigervncserver", "python3", "curl",
+                "openssl", "arpspoof", "mitmproxy", "wpscan", "john", "hashcat",
+            )
+            found = {t: bool(shutil.which(t)) for t in tools}
+            return json.dumps({"ready_count": sum(1 for v in found.values() if v), "tools": found}, indent=2)
+        if check_id == "nh_kex_status":
+            rc, out = _run_argv(["pgrep", "-af", "Xtigervnc"])
+            _, ss_out = _run_argv(["ss", "-tuln"])
+            vnc_lines = [ln for ln in ss_out.splitlines() if "590" in ln]
+            return json.dumps({"running": rc == 0, "proc": out, "listeners": vnc_lines}, indent=2)
+        if check_id == "nh_usb_arsenal":
+            cfg = Path("/config/usb_gadget")
+            gadgets = [p.name for p in cfg.iterdir()] if cfg.exists() else []
+            hid = [str(p) for p in Path("/dev").glob("hidg*")] if Path("/dev").exists() else []
+            return json.dumps({"configfs_gadgets": gadgets, "hid_nodes": hid}, indent=2)
+        if check_id == "nh_wifi_suite":
+            _, iw_out = _run_argv(["iw", "dev"]) if shutil.which("iw") else (1, "iw unavailable")
+            wtools = {t: bool(shutil.which(t)) for t in ("aircrack-ng", "airodump-ng", "wifite", "hcxdumptool", "kismet", "macchanger")}
+            return json.dumps({"iw_dev": iw_out, "wifi_tools": wtools}, indent=2)
+        if check_id == "nh_packet_summary":
+            if shutil.which("ip"):
+                _, out = _run_argv(["ip", "-s", "link", "show"])
+                return out
+            return f"Host OS={os.name}; iproute2 unavailable."
+        if check_id == "nh_nmap_recon":
+            if not shutil.which("nmap"):
+                return "nmap binary not found on host; import Nmap XML in Pipeline instead."
+            _, out = _run_argv(["nmap", "-sT", "--top-ports", "25", "-Pn", "-T4", "--host-timeout", "8s", target], timeout=12)
+            return out
         return "Completed"
+
+    def control_services(self, action: str) -> tuple[int, dict[str, Any]]:
+        if action not in {"start", "stop", "status"}:
+            return 400, {"error": "action must be start, stop, or status"}
+        script = Path("/root/start-services.sh")
+        if script.exists():
+            args = ["bash", str(script)] if action == "start" else ["bash", str(script), f"--{action}"]
+            rc, out = _run_argv(args, timeout=15)
+        else:
+            rc, out = 0, f"[MOCKED_FIXTURE] start-services.sh --{action} simulated"
+        entry = self.audit.record(
+            action_id=f"services_{action}",
+            target="chroot",
+            mode=ExecutionMode.LIVE if script.exists() else ExecutionMode.MOCKED,
+            decision=AuditDecision.COMPLETED if rc == 0 else AuditDecision.FAILED,
+            summary=f"Service control '{action}' executed.",
+            rollback_hint="Run services stop/start anytime.",
+        )
+        return 200, {"action": action, "output": out, "audit_entry": entry.to_dict()}
+
+    def control_kex(self, action: str) -> tuple[int, dict[str, Any]]:
+        if action not in {"start", "stop", "status"}:
+            return 400, {"error": "action must be start, stop, or status"}
+        if not shutil.which("tigervncserver"):
+            entry = self.audit.record(
+                action_id=f"kex_{action}",
+                target="127.0.0.1:5901",
+                mode=ExecutionMode.MOCKED,
+                decision=AuditDecision.COMPLETED,
+                summary=f"KeX {action} simulated (tigervncserver absent on host).",
+                rollback_hint="Toggle KeX stop anytime.",
+            )
+            return 200, {"action": action, "running": False, "output": f"[MOCKED_FIXTURE] KeX {action}", "audit_entry": entry.to_dict()}
+        if action == "start":
+            kex_setup = Path("/root/kex-setup.sh")
+            if not Path("/root/.vnc/passwd").exists() and kex_setup.exists():
+                _run_argv(["bash", str(kex_setup), "kalinethunter"], timeout=10)
+            rc, out = _run_argv(["tigervncserver", ":1", "-localhost", "yes", "-geometry", "1280x720", "-depth", "24"], timeout=10)
+        elif action == "stop":
+            rc, out = _run_argv(["tigervncserver", "-kill", ":1"], timeout=10)
+        else:
+            rc, out = _run_argv(["pgrep", "-af", "Xtigervnc"])
+        entry = self.audit.record(
+            action_id=f"kex_{action}",
+            target="127.0.0.1:5901",
+            mode=ExecutionMode.LIVE,
+            decision=AuditDecision.COMPLETED if rc == 0 else AuditDecision.FAILED,
+            summary=f"KeX {action} executed.",
+            rollback_hint="Stop KeX :1 anytime.",
+        )
+        return 200, {"action": action, "output": out, "audit_entry": entry.to_dict()}
 
 
 HTML_PAGE = """<!doctype html>
@@ -323,19 +469,24 @@ HTML_PAGE = """<!doctype html>
 </head>
 <body>
   <h1>NH Commander — Defensive Security Assessment Workbench</h1>
-  <div class="sub">White-hat, lab-scoped device readiness & report normalization suite. Explicit allowlist + dry-run preview + UTC audit trail.</div>
+  <div class="sub">White-hat, lab-scoped device readiness & report normalization suite. Dry-run preview + UTC audit trail.</div>
     <div class="bar">
       <span id="statusPill" class="pill">Loading status…</span>
       <label><input type="checkbox" id="dryRun" style="width:auto"> Preview Only (Dry-Run)</label>
       <div id="targetChips" style="display:flex;gap:.4rem;flex-wrap:wrap"></div>
-      <input id="targetInput" placeholder="Allowlisted target (e.g. 127.0.0.1)" value="127.0.0.1" style="max-width:240px">
-      <button class="sec" onclick="addAllowlist()">+ Allowlist</button>
+      <input id="targetInput" placeholder="Target IP, CIDR, or hostname (e.g. 127.0.0.1)" value="127.0.0.1" style="max-width:260px">
     </div>
 
     <div class="card" style="margin-top:1rem;background:#0d1e13;border:1px solid #1f6f36">
-      <h2 style="margin:0 0 .4rem;color:#39d353">One-Tap Full Safety Check</h2>
-      <div class="sub" style="margin-bottom:.6rem">Automatically audits this device, tests your router, deduplicates warnings, and prepares a plain-English remediation report with zero typing.</div>
-      <button class="ok" style="font-size:1.05rem;padding:.7rem 1.2rem" onclick="runOneTapCheck()">Run Full Safety Check Now</button>
+      <h2 style="margin:0 0 .4rem;color:#39d353">One-Tap Full Safety Check &amp; NetHunter Quick Controls</h2>
+      <div class="sub" style="margin-bottom:.6rem">Automatically audits this device, tests your router, controls Kali services &amp; KeX desktop, and builds a plain-English report with zero typing.</div>
+      <div class="row" style="flex-wrap:wrap">
+        <button class="ok" style="font-size:1rem;padding:.65rem 1.1rem" onclick="runOneTapCheck()">Run Full Safety Check Now</button>
+        <button onclick="controlKex('start')">Start KeX VNC (:5901)</button>
+        <button class="sec" onclick="controlKex('stop')">Stop KeX</button>
+        <button onclick="controlServices('start')">Start All Services</button>
+        <button class="sec" onclick="controlServices('status')">Services Status</button>
+      </div>
     </div>
 
     <h2>Guided Safety Checks</h2>
@@ -411,10 +562,16 @@ function renderChecks() {
     g.appendChild(el);
   }
 }
-async function addAllowlist() {
-  const value = document.getElementById('targetInput').value;
-  const r = await fetch('/api/allowlist', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({value})});
-  document.getElementById('outBox').textContent = JSON.stringify(await r.json(), null, 2);
+async function controlServices(action) {
+  const r = await fetch('/api/services/toggle', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({action})});
+  const j = await r.json();
+  document.getElementById('outBox').textContent = j.output || JSON.stringify(j, null, 2);
+  refresh();
+}
+async function controlKex(action) {
+  const r = await fetch('/api/kex/toggle', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({action})});
+  const j = await r.json();
+  document.getElementById('outBox').textContent = j.output || JSON.stringify(j, null, 2);
   refresh();
 }
 async function runCheck(id) {
@@ -503,8 +660,6 @@ def make_handler(state: WorkbenchState):
                         "checks": [asdict(c) for c in CHECKS.values()],
                     },
                 )
-            elif path == "/api/allowlist":
-                self._send_json(200, {"rules": [asdict(r) for r in state.allowlist.list_rules()]})
             elif path == "/api/audit-log":
                 self._send_json(200, {"entries": [e.to_dict() for e in state.audit.list_entries()]})
             else:
@@ -521,30 +676,23 @@ def make_handler(state: WorkbenchState):
                 self._send_json(400, {"error": f"Invalid JSON body: {exc}"})
                 return
 
-            if path == "/api/allowlist":
-                val = str(body.get("value", ""))
-                label = str(body.get("label", "lab-target"))
-                try:
-                    rule = state.allowlist.add(val, label)
-                except ValueError as exc:
-                    self._send_json(400, {"error": str(exc)})
-                    return
-                state.audit.record(
-                    action_id="allowlist_add",
-                    target=rule.value,
-                    mode=ExecutionMode.LIVE,
-                    decision=AuditDecision.ALLOWED,
-                    summary=f"Added target '{rule.value}' ({rule.label}) to explicit allowlist.",
-                    rollback_hint="Remove rule via allowlist manager.",
-                )
-                self._send_json(200, {"added": asdict(rule), "rules": [asdict(r) for r in state.allowlist.list_rules()]})
-                return
-
             if path == "/api/checks/run":
                 check_id = str(body.get("check_id", ""))
                 target = str(body.get("target", "127.0.0.1"))
                 dry_run = bool(body.get("dry_run", True))
                 code, payload = state.execute_check(check_id, target, dry_run)
+                self._send_json(code, payload)
+                return
+
+            if path == "/api/services/toggle":
+                action = str(body.get("action", "status"))
+                code, payload = state.control_services(action)
+                self._send_json(code, payload)
+                return
+
+            if path == "/api/kex/toggle":
+                action = str(body.get("action", "status"))
+                code, payload = state.control_kex(action)
                 self._send_json(code, payload)
                 return
 

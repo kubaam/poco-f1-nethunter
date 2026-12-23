@@ -39,13 +39,6 @@ class AuditDecision(str, Enum):
 
 
 @dataclass(frozen=True)
-class AllowlistRule:
-    value: str
-    label: str = "lab-target"
-    added_utc: str = ""
-
-
-@dataclass(frozen=True)
 class DeviceInventory:
     kernel: str
     crypto_state: str

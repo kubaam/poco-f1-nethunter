@@ -38,16 +38,26 @@ def test_panel_loopback_api_and_guardrails(tmp_path: Path) -> None:
         assert code == 200
         assert health["ok"] is True
 
-        # Out-of-scope target must be blocked with 403
-        code, blocked = _req(
+        # Any valid target (no allowlist gate) returns 200 dry-run preview
+        code, remote_preview = _req(
             f"{base}/api/checks/run",
             method="POST",
             payload={"check_id": "tls_audit", "target": "8.8.8.8", "dry_run": True},
         )
-        assert code == 403
+        assert code == 200
+        assert remote_preview["dry_run"] is True
+        assert "[DRY-RUN]" in remote_preview["output"]
+
+        # Shell metacharacters / invalid target syntax must still be blocked with 400
+        code, blocked = _req(
+            f"{base}/api/checks/run",
+            method="POST",
+            payload={"check_id": "tls_audit", "target": "8.8.8.8;id", "dry_run": True},
+        )
+        assert code == 400
         assert blocked["audit_entry"]["decision"] == "BLOCKED"
 
-        # Allowlisted target in dry-run returns 200 preview
+        # Loopback target in dry-run returns 200 preview
         code, preview = _req(
             f"{base}/api/checks/run",
             method="POST",
@@ -56,6 +66,23 @@ def test_panel_loopback_api_and_guardrails(tmp_path: Path) -> None:
         assert code == 200
         assert preview["dry_run"] is True
         assert "[DRY-RUN]" in preview["output"]
+
+        # NetHunter suite checks and 1-tap service/KeX toggles
+        code, tools_res = _req(
+            f"{base}/api/checks/run",
+            method="POST",
+            payload={"check_id": "nh_tools_inventory", "target": "127.0.0.1", "dry_run": False},
+        )
+        assert code == 200
+        assert "tools" in json.loads(tools_res["output"])
+
+        code, svc_res = _req(f"{base}/api/services/toggle", method="POST", payload={"action": "status"})
+        assert code == 200
+        assert svc_res["action"] == "status"
+
+        code, kex_res = _req(f"{base}/api/kex/toggle", method="POST", payload={"action": "status"})
+        assert code == 200
+        assert kex_res["action"] == "status"
 
         # Pipeline endpoint normalizes Nmap XML to SARIF
         xml = (ROOT / "tests" / "fixtures" / "nmap_sample.xml").read_text(encoding="utf-8")

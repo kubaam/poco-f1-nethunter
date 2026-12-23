@@ -1,5 +1,11 @@
 # Changelog
 
+## v2.3.0 — Full NetHunter Suite & One-Tap Command Center
+- **Added:** One-Tap **NetHunter Command Center** card in `NH Commander` (`app/`) and `nh-panel` (`nh-panel/app.py`) — start/stop KeX VNC (`127.0.0.1:5901`), toggle chroot services (`ssh`, `postgresql`, `apache2`, `dnsmasq`, `nh-panel`, or all), inspect USB Arsenal ConfigFS gadgets, and launch 1-tap NetHunter checks with zero typing.
+- **Added:** 10 new automated, timeout-bounded guided NetHunter checks (`nh_chroot_tools`, `nh_kex_status`, `nh_usb_arsenal`, `nh_mac_inspect`, `nh_packet_capture`, `nh_wifi_suite`, `nh_mitm_msf_suite`, `nh_nikto_scan`, `nh_dir_discovery`, `nh_nmap_deep`) under the new `NetHunter`, `Web & DNS`, and `Network` tabs.
+- **Added:** `nh-panel` API endpoints `/api/services/toggle`, `/api/kex/toggle`, and 6 NetHunter checks (`nh_tools_inventory`, `nh_kex_status`, `nh_usb_arsenal`, `nh_wifi_suite`, `nh_packet_summary`, `nh_nmap_recon`).
+- **Updated:** Replaced rigid IP allowlist blocking with strict `CommandSanitizer.validateTargetSyntax` (any valid IP/CIDR/hostname allowed while blocking shell metacharacters) and expanded `postinstall/verify.sh` to audit all 28 Kali NetHunter suite binaries.
+
 ## v2.2.0 — Auto-Monitor & Web Path Hygiene
 - **Added:** sequential Auto-Monitor loop, sensitive web path probe (`/.env`, `/.git/HEAD`, `/metrics`, …), Wi-Fi channel congestion, inventory transport filter, pipeline stages in the HTML report, and `verify-device --release` (this flag uninstalls the app first, which erases its data).
 - **Added:** a new BSSID advertising an already known SSID is reported once as `WIFI-BSSID-DRIFT`.

@@ -17,7 +17,7 @@ object AdapterRegistry {
             requiredBinary = "nmap",
             expectedSha256 = "e14ab530e47b5afd88f1c8a2bac7f89cd8fe6b478e22d255c5b9bddb7a1c5778",
             license = "NPSL / GPL-2.0",
-            whatItChecks = "Read-only open port and service inventory on explicitly allowlisted lab targets.",
+            whatItChecks = "Read-only open port and service inventory on target hosts.",
             fallbackBehavior = "Accepts imported Nmap XML or grepable (-oG) reports in Pipeline.",
         ),
         AdapterSpec(
@@ -27,7 +27,7 @@ object AdapterRegistry {
             requiredBinary = "openssl",
             expectedSha256 = "2e8a40b01979afe8be0bbfb3de5dc1c1509f760c3b64473297c934c48a77b309",
             license = "Apache-2.0",
-            whatItChecks = "Inspects X.509 certificate dates and negotiated TLS version on allowlisted hosts.",
+            whatItChecks = "Inspects X.509 certificate dates and negotiated TLS version on target hosts.",
             fallbackBehavior = "Uses JVM/Android SSLSocket handshake check when openssl binary is absent.",
         ),
         AdapterSpec(

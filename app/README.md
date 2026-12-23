@@ -5,7 +5,7 @@ Standalone Material 3 / Jetpack Compose security assessment and device-readiness
 ## Key Capabilities
 
 - **Zero-CLI Guided UI (5 Tabs):**
-  - **Readiness:** Kernel, encryption (`ro.crypto.state`), SELinux, chroot/service dots, explicit target allowlist manager, and pinned optional adapter statuses.
+  - **Readiness:** Kernel, encryption (`ro.crypto.state`), SELinux, chroot/service dots, target selector, and pinned optional adapter statuses.
   - **Checks:** Guided diagnostic cards showing **What it checks**, **Risk context**, and **Safe rollback**, with **Preview Dry-Run** and **Run** actions.
   - **Pipeline:** 5-stage pipeline (`inventory -> posture_audit -> normalize -> deduplicate -> export`) with built-in sample Nmap/ZAP/SARIF presets or custom pasted reports.
   - **Reports:** Severity filters, prioritized remediation queue, and one-tap **JSON / Markdown / SARIF 2.1.0** copy or save-to-file export.

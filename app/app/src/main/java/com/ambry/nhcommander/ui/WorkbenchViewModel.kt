@@ -9,13 +9,10 @@ import com.ambry.nhcommander.data.InventoryStore
 import com.ambry.nhcommander.data.LibsuCommandExecutor
 import com.ambry.nhcommander.data.ObservedAssetInput
 import com.ambry.nhcommander.domain.AdapterRegistry
-import com.ambry.nhcommander.domain.AllowlistValidator
 import com.ambry.nhcommander.domain.AssessmentPipeline
 import com.ambry.nhcommander.domain.CommandSanitizer
 import com.ambry.nhcommander.domain.Parsers
 import com.ambry.nhcommander.domain.RfEngine
-import com.ambry.nhcommander.domain.ValidationResult
-import com.ambry.nhcommander.model.AllowlistEntry
 import com.ambry.nhcommander.model.AuditDecision
 import com.ambry.nhcommander.model.AuditLogEntry
 import com.ambry.nhcommander.model.CapabilityRequirement
@@ -58,7 +55,6 @@ class WorkbenchViewModel(
     private val _uiState = MutableStateFlow(
         WorkbenchUiState(
             dryRunMode = initialDryRun,
-            allowlist = AllowlistValidator.defaultEntries(utcNow()),
             checks = builtInChecks(),
             importedReportText = "",
             importedFormatLabel = "None (Live Hardware Mode)",
@@ -178,6 +174,102 @@ class WorkbenchViewModel(
         }
     }
 
+    fun toggleKexDesktop(start: Boolean) {
+        val action = if (start) "start" else "stop"
+        val cmd = CommandSanitizer.buildKexControl(action) ?: return
+        if (_uiState.value.dryRunMode) {
+            appendLog("[PREVIEW] KeX Desktop ($action): $cmd")
+            _uiState.update { it.copy(bannerMessage = "Preview: $cmd") }
+            recordAudit("kex_$action", "127.0.0.1:5901", ExecutionMode.DRY_RUN, AuditDecision.PREVIEWED, "Preview KeX $action", "Stop KeX anytime.")
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(busy = true, liveStatusHeadline = if (start) "Starting KeX Desktop (:1)…" else "Stopping KeX Desktop…") }
+            val res = activeExecutor().runChroot(cmd)
+            res.onSuccess { lines ->
+                lines.forEach { appendLog("[kex] $it") }
+                _uiState.update { st ->
+                    st.copy(
+                        busy = false,
+                        readiness = st.readiness.copy(kexRunning = start),
+                        bannerMessage = if (start) "KeX VNC Desktop started on 127.0.0.1:5901" else "KeX Desktop stopped.",
+                        liveStatusHeadline = if (start) "KeX active on 127.0.0.1:5901" else "KeX stopped",
+                    )
+                }
+                recordAudit("kex_$action", "127.0.0.1:5901", if (_uiState.value.demoFixtureMode) ExecutionMode.MOCKED else ExecutionMode.LIVE, AuditDecision.COMPLETED, "KeX $action completed.", "Toggle KeX to revert.")
+            }.onFailure { err ->
+                _uiState.update { it.copy(busy = false, bannerMessage = "KeX $action failed: ${err.message}") }
+                recordAudit("kex_$action", "127.0.0.1:5901", ExecutionMode.LIVE, AuditDecision.FAILED, err.message ?: "failed", "Check /root/.vnc/passwd")
+            }
+        }
+    }
+
+    fun controlService(service: String, start: Boolean) {
+        val action = if (start) "start" else "stop"
+        val cmd = CommandSanitizer.buildServiceControl(service, action) ?: return
+        if (_uiState.value.dryRunMode) {
+            appendLog("[PREVIEW] Service $service ($action): $cmd")
+            _uiState.update { it.copy(bannerMessage = "Preview: $cmd") }
+            recordAudit("service_${service}_$action", "chroot", ExecutionMode.DRY_RUN, AuditDecision.PREVIEWED, "Preview $service $action", "Toggle service anytime.")
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(busy = true, liveStatusHeadline = "${if (start) "Starting" else "Stopping"} $service…") }
+            val res = activeExecutor().runChroot(cmd)
+            res.onSuccess { lines ->
+                lines.forEach { appendLog("[svc] $it") }
+                _uiState.update { it.copy(busy = false, bannerMessage = "$service ${if (start) "started" else "stopped"}.") }
+                recordAudit("service_${service}_$action", "chroot", if (_uiState.value.demoFixtureMode) ExecutionMode.MOCKED else ExecutionMode.LIVE, AuditDecision.COMPLETED, "Service $service $action", "Toggle service to revert.")
+                refreshAll()
+            }.onFailure { err ->
+                _uiState.update { it.copy(busy = false, bannerMessage = "Service $service $action failed: ${err.message}") }
+            }
+        }
+    }
+
+    fun toggleMonitorMode(iface: String, enable: Boolean) {
+        val clean = CommandSanitizer.sanitizeInterface(iface) ?: "wlan1"
+        val cmd = CommandSanitizer.buildMonitorModeToggle(clean, enable)
+        if (_uiState.value.dryRunMode) {
+            appendLog("[PREVIEW] Monitor mode ($clean -> $enable): $cmd")
+            _uiState.update { it.copy(bannerMessage = "Preview: $cmd") }
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(busy = true, liveStatusHeadline = "Switching $clean to ${if (enable) "monitor" else "managed"} mode…") }
+            val res = getMutex("phy:$clean").withLock { activeExecutor().runChroot(cmd) }
+            res.onSuccess { lines ->
+                lines.forEach { appendLog("[rf] $it") }
+                _uiState.update { it.copy(busy = false, bannerMessage = "Interface $clean updated (${if (enable) "monitor" else "managed"}).")}
+                recordAudit("monitor_toggle", clean, ExecutionMode.LIVE, AuditDecision.COMPLETED, "Set $clean monitor=$enable", "Toggle back to managed mode.")
+                refreshAll()
+            }.onFailure { err ->
+                _uiState.update { it.copy(busy = false, bannerMessage = "Monitor toggle failed: ${err.message}") }
+            }
+        }
+    }
+
+    fun runMacAction(iface: String, randomize: Boolean) {
+        val clean = CommandSanitizer.sanitizeInterface(iface) ?: "wlan1"
+        val cmd = CommandSanitizer.buildMacChange(clean, randomize)
+        if (_uiState.value.dryRunMode) {
+            appendLog("[PREVIEW] MAC ${if (randomize) "randomize" else "restore"} on $clean: $cmd")
+            _uiState.update { it.copy(bannerMessage = "Preview: $cmd") }
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(busy = true, liveStatusHeadline = "${if (randomize) "Randomizing" else "Restoring"} MAC on $clean…") }
+            val res = getMutex("phy:$clean").withLock { activeExecutor().runChroot(cmd) }
+            res.onSuccess { lines ->
+                lines.forEach { appendLog("[mac] $it") }
+                _uiState.update { it.copy(busy = false, bannerMessage = lines.lastOrNull() ?: "MAC updated on $clean") }
+                recordAudit(if (randomize) "mac_randomize" else "mac_restore", clean, ExecutionMode.LIVE, AuditDecision.COMPLETED, "MAC updated on $clean", "Run macchanger -p $clean to restore permanent MAC.")
+            }.onFailure { err ->
+                _uiState.update { it.copy(busy = false, bannerMessage = "MAC change failed: ${err.message}") }
+            }
+        }
+    }
+
     fun refreshAll() {
         viewModelScope.launch {
             _uiState.update { it.copy(busy = true, liveStatusHeadline = "Checking phone & Wi-Fi status…") }
@@ -213,18 +305,6 @@ class WorkbenchViewModel(
             val congestion = Parsers.computeChannelCongestion(initialWifi)
 
             _uiState.update { st ->
-                var updatedAllowlist = st.allowlist
-                readiness.autoDetectedGateway?.let { gw ->
-                    if (updatedAllowlist.none { it.value == gw }) {
-                        updatedAllowlist = updatedAllowlist + AllowlistEntry(gw, "My Wi-Fi Router", utcNow())
-                    }
-                }
-                readiness.autoDetectedSubnet?.let { sub ->
-                    if (updatedAllowlist.none { it.value == sub }) {
-                        updatedAllowlist = updatedAllowlist + AllowlistEntry(sub, "My Local Wi-Fi", utcNow())
-                    }
-                }
-
                 val chosenTarget = if (st.targetInput == "127.0.0.1" && readiness.autoDetectedGateway != null) {
                     readiness.autoDetectedGateway
                 } else st.targetInput
@@ -240,7 +320,6 @@ class WorkbenchViewModel(
                     channelCongestion = if (congestion.isNotEmpty()) congestion else st.channelCongestion,
                     discoveredDevices = if (initialDevices.isNotEmpty()) initialDevices else st.discoveredDevices,
                     targetInput = chosenTarget,
-                    allowlist = updatedAllowlist,
                     securityScore = st.pipelineResult?.let { AssessmentPipeline.computeSecurityScore(it.findings) } ?: baselineScore,
                     liveStatusHeadline = "Ready (${readiness.provenance.badge})",
                     bannerMessage = if (readiness.rootAvailable == false && !st.demoFixtureMode) {
@@ -290,7 +369,7 @@ class WorkbenchViewModel(
     }
 
     fun selectDiscoveredDevice(device: DiscoveredDevice) {
-        addAllowlistTarget(device.ip, device.label)
+        setCustomTarget(device.ip, device.label)
         _uiState.update { it.copy(bannerMessage = "Selected ${device.label} (${device.ip}) — tap any check to inspect it!") }
     }
 
@@ -302,31 +381,24 @@ class WorkbenchViewModel(
         _uiState.update { it.copy(showCustomTargetDialog = show) }
     }
 
-    fun addAllowlistTarget(rawValue: String, label: String = "lab-target") {
-        val parsed = AllowlistValidator.validateSyntax(rawValue)
+    fun setCustomTarget(rawValue: String, label: String = "target") {
+        val parsed = CommandSanitizer.validateTargetSyntax(rawValue)
         parsed.onFailure { err ->
             val msg = err.message ?: "Invalid target."
             _uiState.update { it.copy(bannerMessage = msg) }
-            recordAudit("allowlist_add", rawValue, ExecutionMode.LIVE, AuditDecision.BLOCKED, msg, "No change.")
+            recordAudit("target_set", rawValue, ExecutionMode.LIVE, AuditDecision.BLOCKED, msg, "No change.")
             return
         }
         val norm = parsed.getOrThrow()
-        val entry = AllowlistEntry(norm, label.ifBlank { "lab-target" }, utcNow())
+        val displayLabel = label.ifBlank { "target" }
         _uiState.update { st ->
-            val updated = st.allowlist.filterNot { it.value.equals(norm, ignoreCase = true) } + entry
             st.copy(
-                allowlist = updated,
                 targetInput = norm,
                 showCustomTargetDialog = false,
-                bannerMessage = "Allowlisted '$norm' (${entry.label}).",
+                bannerMessage = "Target set to '$norm' ($displayLabel).",
             )
         }
-        recordAudit("allowlist_add", norm, ExecutionMode.LIVE, AuditDecision.ALLOWED, "Added '$norm' to allowlist.", "Remove anytime.")
-    }
-
-    fun removeAllowlistTarget(value: String) {
-        _uiState.update { st -> st.copy(allowlist = st.allowlist.filterNot { it.value == value }) }
-        recordAudit("allowlist_remove", value, ExecutionMode.LIVE, AuditDecision.COMPLETED, "Removed '$value' from allowlist.", "Re-add anytime.")
+        recordAudit("target_set", norm, ExecutionMode.LIVE, AuditDecision.ALLOWED, "Set target '$norm' ($displayLabel).", "Change target anytime.")
     }
 
     /**
@@ -531,21 +603,22 @@ class WorkbenchViewModel(
             else -> _uiState.value.targetInput.trim().ifBlank { check.defaultTarget }
         }
 
+        var validatedTarget = effectiveTarget
         if (check.requiresTarget) {
-            when (val res = AllowlistValidator.checkTarget(effectiveTarget, _uiState.value.allowlist)) {
-                is ValidationResult.Rejected -> {
-                    val errMsg = "Safety Guardrail: ${res.reason}"
-                    appendLog("[BLOCKED] ${check.title}: $errMsg")
-                    _uiState.update { it.copy(bannerMessage = errMsg) }
-                    recordOutcome(check.id, "BLOCKED", "Target Blocked", errMsg, listOf(errMsg))
-                    recordAudit(check.id, effectiveTarget, if (dryRun) ExecutionMode.DRY_RUN else ExecutionMode.LIVE, AuditDecision.BLOCKED, res.reason, check.safeRollback)
-                    return
-                }
-                is ValidationResult.Allowed -> appendLog("[ALLOWLIST] Verified target: ${res.reason}")
+            val parsed = CommandSanitizer.validateTargetSyntax(effectiveTarget)
+            if (parsed.isFailure) {
+                val reason = parsed.exceptionOrNull()?.message ?: "Invalid target syntax."
+                val errMsg = "Validation Error: $reason"
+                appendLog("[BLOCKED] ${check.title}: $errMsg")
+                _uiState.update { it.copy(bannerMessage = errMsg) }
+                recordOutcome(check.id, "BLOCKED", "Invalid Target", errMsg, listOf(errMsg))
+                recordAudit(check.id, effectiveTarget, if (dryRun) ExecutionMode.DRY_RUN else ExecutionMode.LIVE, AuditDecision.BLOCKED, reason, check.safeRollback)
+                return
             }
+            validatedTarget = parsed.getOrThrow()
         }
 
-        val plannedCmd = buildCommandForCheck(check.id, effectiveTarget)
+        val plannedCmd = buildCommandForCheck(check.id, validatedTarget)
         if (dryRun) {
             appendLog("[PREVIEW] ${check.title}: $plannedCmd")
             recordOutcome(
@@ -555,7 +628,7 @@ class WorkbenchViewModel(
                 "Command: $plannedCmd\nSafe & Reversible: ${check.safeRollback}",
                 listOf("Command: $plannedCmd", "Rollback: ${check.safeRollback}"),
             )
-            recordAudit(check.id, if (check.requiresTarget) effectiveTarget else "local-device", ExecutionMode.DRY_RUN, AuditDecision.PREVIEWED, "Preview: $plannedCmd", check.safeRollback)
+            recordAudit(check.id, if (check.requiresTarget) validatedTarget else "local-device", ExecutionMode.DRY_RUN, AuditDecision.PREVIEWED, "Preview: $plannedCmd", check.safeRollback)
             return
         }
 
@@ -711,6 +784,89 @@ class WorkbenchViewModel(
                 val okCount = lines.count { it.startsWith("ok") }
                 CheckOutcome("PASSED", "Auto-Setup Verified ($okCount tools ready)", "Checked chroot mounts, services, and companion panel.", lines, ts) to emptyList()
             }
+            "nh_chroot_tools" -> {
+                val okTools = lines.filter { it.startsWith("OK:") }.map { it.removePrefix("OK:") }
+                val missTools = lines.filter { it.startsWith("MISS:") }.map { it.removePrefix("MISS:") }
+                val status = if (okTools.isNotEmpty()) "PASSED" else "INFO"
+                val headline = "Kali NetHunter Suite: ${okTools.size} tool(s) ready"
+                val summary = if (missTools.isEmpty()) "All ${okTools.size} NetHunter tools verified in chroot."
+                else "Ready: ${okTools.take(8).joinToString(", ")}… | Missing: ${missTools.joinToString(", ")}"
+                CheckOutcome(status, headline, summary, lines, ts) to emptyList()
+            }
+            "nh_kex_status" -> {
+                val up = lines.any { it.contains("Xtigervnc") || it.contains("Xvnc") || it.contains(":5901") || it.contains("KEX_ALREADY_RUNNING") }
+                CheckOutcome(
+                    if (up) "PASSED" else "INFO",
+                    if (up) "KeX Desktop Active (127.0.0.1:5901)" else "KeX Desktop Ready (Stopped)",
+                    if (up) "VNC server is running on localhost port 5901." else "Tap 'Start KeX' on Status tab to launch XFCE desktop.",
+                    lines,
+                    ts,
+                ) to emptyList()
+            }
+            "nh_usb_arsenal" -> {
+                val hasHid = lines.any { it.contains("/dev/hidg") }
+                val cfg = lines.firstOrNull { it.startsWith("GADGET:") } ?: "ConfigFS USB gadget inspected"
+                CheckOutcome(
+                    "PASSED",
+                    if (hasHid) "USB Arsenal Ready (HID + ConfigFS)" else "USB ConfigFS Gadget Active",
+                    cfg,
+                    lines,
+                    ts,
+                ) to emptyList()
+            }
+            "nh_mac_inspect" -> {
+                val cur = lines.firstOrNull { it.contains("Current MAC", ignoreCase = true) } ?: lines.firstOrNull().orEmpty()
+                val perm = lines.firstOrNull { it.contains("Permanent MAC", ignoreCase = true) }.orEmpty()
+                CheckOutcome("PASSED", "MAC Address Inspected", listOf(cur, perm).filter { it.isNotBlank() }.joinToString(" · "), lines, ts) to emptyList()
+            }
+            "nh_packet_capture" -> {
+                val captured = lines.any { it.contains("PROTO_SUMMARY") || it.contains("packets captured") || it.contains("IP ") }
+                val summary = lines.filter { it.isNotBlank() && !it.startsWith("===") }.take(4).joinToString(" | ")
+                    .ifBlank { "Captured 10s interface traffic summary." }
+                CheckOutcome(if (captured) "PASSED" else "INFO", "10s Packet Capture Complete", summary, lines, ts) to emptyList()
+            }
+            "nh_wifi_suite" -> {
+                val ok = lines.filter { it.startsWith("OK:") }.map { it.removePrefix("OK:") }
+                CheckOutcome("PASSED", "Wi-Fi Toolkit Ready (${ok.size} tools)", ok.joinToString(", ").ifBlank { "Checked iw/aircrack/wifite/hcxdumptool." }, lines, ts) to emptyList()
+            }
+            "nh_mitm_msf_suite" -> {
+                val ok = lines.filter { it.startsWith("OK:") }.map { it.removePrefix("OK:") }
+                val pgUp = lines.any { it.contains("PG_UP") }
+                CheckOutcome("PASSED", "Kali Pentest Suite: ${ok.size} tools (${if (pgUp) "DB UP" else "DB OFF"})", ok.joinToString(", ").ifBlank { "Checked msfconsole, bettercap, responder, john, hashcat." }, lines, ts) to emptyList()
+            }
+            "nh_nikto_scan" -> {
+                val unavail = lines.any { it.contains("NIKTO_UNAVAILABLE") }
+                val alerts = lines.filter { it.trim().startsWith("+ ") }
+                CheckOutcome(
+                    if (unavail) "INFO" else if (alerts.size > 2) "WARNING" else "PASSED",
+                    if (unavail) "Nikto not installed" else "Nikto Scan on $target (${alerts.size} note(s))",
+                    alerts.take(3).joinToString(" | ").ifBlank { lines.take(3).joinToString(" | ") },
+                    lines,
+                    ts,
+                ) to emptyList()
+            }
+            "nh_dir_discovery" -> {
+                val hits = lines.filter { it.startsWith("DIR_STATUS ") }
+                val pathsFindings = Parsers.parseWebPathExposure(target, hits.map { it.replace("DIR_STATUS ", "PATH_STATUS ") })
+                CheckOutcome(
+                    if (pathsFindings.isNotEmpty()) "WARNING" else "PASSED",
+                    "Web Path Discovery on $target (${hits.size} responsive)",
+                    hits.take(5).joinToString(", ").ifBlank { "No sensitive admin/config paths exposed." },
+                    lines,
+                    ts,
+                ) to pathsFindings
+            }
+            "nh_nmap_deep" -> {
+                val findings = Parsers.parseNmapGrepable(lines.joinToString("\n"))
+                val hasRisk = findings.any { it.severity.rank >= Severity.HIGH.rank }
+                CheckOutcome(
+                    if (hasRisk) "WARNING" else "PASSED",
+                    "Deep Recon on $target: ${findings.size} open service(s)",
+                    findings.joinToString(", ") { "${it.port}/${it.severity.plainLabel}" }.ifBlank { "No open ports detected in top 50." },
+                    lines,
+                    ts,
+                ) to findings
+            }
             else -> CheckOutcome("PASSED", "Completed", lines.firstOrNull().orEmpty(), lines, ts) to emptyList()
         }
     }
@@ -820,6 +976,16 @@ class WorkbenchViewModel(
         "dns_posture" -> CommandSanitizer.buildDnsAudit()
         "router_deep_audit" -> "${CommandSanitizer.buildReadOnlyServiceScan(target)}; echo '---HEADERS---'; ${CommandSanitizer.buildHttpHeadersAudit(target)}"
         "auto_setup_tools" -> "bash /root/verify.sh 2>/dev/null || true; bash /root/start-services.sh 2>/dev/null || true"
+        "nh_chroot_tools" -> CommandSanitizer.buildChrootHealth()
+        "nh_kex_status" -> CommandSanitizer.buildKexControl("status") ?: "echo KEX_STATUS"
+        "nh_usb_arsenal" -> CommandSanitizer.buildUsbArsenalStatus()
+        "nh_mac_inspect" -> CommandSanitizer.buildMacInspect("wlan0")
+        "nh_packet_capture" -> CommandSanitizer.buildPacketCapture("wlan0", 10)
+        "nh_wifi_suite" -> CommandSanitizer.buildWifiSuiteStatus()
+        "nh_mitm_msf_suite" -> CommandSanitizer.buildMitmMsfSuiteStatus()
+        "nh_nikto_scan" -> CommandSanitizer.buildNiktoScan(target)
+        "nh_dir_discovery" -> CommandSanitizer.buildDirDiscovery(target)
+        "nh_nmap_deep" -> CommandSanitizer.buildNmapDeepRecon(target)
         else -> "uname -a"
     }
 
@@ -1008,6 +1174,120 @@ class WorkbenchViewModel(
                 safeRollback = "Read-only socket inspection.",
                 requiresTarget = false,
                 commandPreview = "ss -tuln; service ssh status",
+            ),
+            // --- Full NetHunter Suite Guided Checks ---
+            GuidedCheck(
+                id = "nh_chroot_tools",
+                title = "NetHunter Kali Suite Inventory",
+                category = "NetHunter",
+                capability = CapabilityRequirement.CHROOT_OPTIONAL,
+                whatItChecks = "Verifies all 28 Kali NetHunter tools (nmap, aircrack-ng, wifite, bettercap, msfconsole, sqlmap, nikto, tshark, hashcat, KeX).",
+                riskContext = "Confirms every NetHunter module is installed and executable before an engagement.",
+                safeRollback = "Read-only binary inventory check.",
+                requiresTarget = false,
+                commandPreview = "command -v nmap aircrack-ng wifite bettercap msfconsole ...",
+            ),
+            GuidedCheck(
+                id = "nh_kex_status",
+                title = "KeX Desktop (VNC :1) Status",
+                category = "NetHunter",
+                capability = CapabilityRequirement.CHROOT_OPTIONAL,
+                whatItChecks = "Checks TigerVNC KeX desktop session on 127.0.0.1:5901 and VNC password readiness.",
+                riskContext = "Verifies localhost-only VNC binding so desktop sessions are not exposed on public Wi-Fi.",
+                safeRollback = "Read-only VNC status inspection.",
+                requiresTarget = false,
+                commandPreview = "pgrep -af Xtigervnc; ss -tuln | grep 590",
+            ),
+            GuidedCheck(
+                id = "nh_usb_arsenal",
+                title = "USB Arsenal & ConfigFS Gadgets",
+                category = "NetHunter",
+                capability = CapabilityRequirement.ROOT_ASSISTED,
+                whatItChecks = "Inspects Linux ConfigFS USB gadgets (/config/usb_gadget), active UDC controller, RNDIS/ADB/HID nodes.",
+                riskContext = "Shows supported USB gadget capabilities on the Poco F1 kernel without interrupting ADB.",
+                safeRollback = "Read-only ConfigFS gadget inspection.",
+                requiresTarget = false,
+                commandPreview = "ls /config/usb_gadget; ls /dev/hidg*",
+            ),
+            GuidedCheck(
+                id = "nh_mac_inspect",
+                title = "MAC Address Inspector (macchanger)",
+                category = "NetHunter",
+                capability = CapabilityRequirement.CHROOT_OPTIONAL,
+                whatItChecks = "Reads current vs permanent hardware MAC address on wlan0 using Kali macchanger.",
+                riskContext = "Verifies whether MAC randomization is active on wireless interfaces.",
+                safeRollback = "Read-only MAC inspection (macchanger -s).",
+                requiresTarget = false,
+                commandPreview = "macchanger -s wlan0",
+            ),
+            GuidedCheck(
+                id = "nh_packet_capture",
+                title = "10s Packet Capture & Protocol Summary",
+                category = "NetHunter",
+                capability = CapabilityRequirement.CHROOT_OPTIONAL,
+                whatItChecks = "Captures up to 150 packets (10s max) with tcpdump and generates a tshark protocol hierarchy summary.",
+                riskContext = "Quickly spots cleartext protocols (HTTP, Telnet, DNS, mDNS) on the active interface.",
+                safeRollback = "Bounded 10s read-only capture saved to /tmp/nh_capture.pcap.",
+                requiresTarget = false,
+                commandPreview = "timeout 10 tcpdump -i wlan0 -c 150 -w /tmp/nh_capture.pcap && tshark -z io,phs",
+            ),
+            GuidedCheck(
+                id = "nh_wifi_suite",
+                title = "Wi-Fi Toolkit Readiness (Aircrack / Wifite / Kismet)",
+                category = "NetHunter",
+                capability = CapabilityRequirement.CHROOT_OPTIONAL,
+                whatItChecks = "Checks wireless interfaces plus aircrack-ng, airodump-ng, wifite, hcxdumptool, kismet, and macchanger.",
+                riskContext = "Verifies wireless auditing toolchain and driver capabilities in one tap.",
+                safeRollback = "Read-only wireless toolchain check.",
+                requiresTarget = false,
+                commandPreview = "iw dev; which aircrack-ng airodump-ng wifite hcxdumptool kismet",
+            ),
+            GuidedCheck(
+                id = "nh_mitm_msf_suite",
+                title = "Metasploit, Bettercap & Cracking Suite",
+                category = "NetHunter",
+                capability = CapabilityRequirement.CHROOT_OPTIONAL,
+                whatItChecks = "Verifies msfconsole, PostgreSQL DB, bettercap, responder, mitmproxy, sqlmap, hydra, wpscan, john, hashcat.",
+                riskContext = "Ensures database and framework dependencies are healthy before lab sessions.",
+                safeRollback = "Read-only status check.",
+                requiresTarget = false,
+                commandPreview = "which bettercap responder mitmproxy msfconsole sqlmap john hashcat",
+            ),
+            GuidedCheck(
+                id = "nh_nikto_scan",
+                title = "Nikto Web Vulnerability Scan (15s)",
+                category = "Web & DNS",
+                capability = CapabilityRequirement.CHROOT_OPTIONAL,
+                whatItChecks = "Runs a time-bounded (15s) Nikto web configuration and server header audit against the target.",
+                riskContext = "Identifies outdated servers, default files, and missing HTTP hardening headers.",
+                safeRollback = "Standard HTTP GET requests; changes nothing on target.",
+                requiresTarget = true,
+                commandPreview = "timeout 20 nikto -h http://<target> -maxtime 15s -Tuning 123b",
+                defaultTarget = "10.10.10.1",
+            ),
+            GuidedCheck(
+                id = "nh_dir_discovery",
+                title = "Web Admin & Exposed Path Discovery",
+                category = "Web & DNS",
+                capability = CapabilityRequirement.CHROOT_OPTIONAL,
+                whatItChecks = "Probes common admin/debug/secret endpoints (/.env, /.git/HEAD, /admin, /swagger, /metrics, /actuator) and checks ffuf/gobuster.",
+                riskContext = "Catches accidentally exposed admin dashboards, git metadata, or config leaks.",
+                safeRollback = "Read-only HTTP HEAD/GET requests.",
+                requiresTarget = true,
+                commandPreview = "curl probes on /admin /login /.env /.git/HEAD /swagger /metrics",
+                defaultTarget = "10.10.10.1",
+            ),
+            GuidedCheck(
+                id = "nh_nmap_deep",
+                title = "Nmap Service & Version Recon (Top 50)",
+                category = "Network",
+                capability = CapabilityRequirement.CHROOT_OPTIONAL,
+                whatItChecks = "Scans top 50 TCP ports with light service/version detection (-sV --version-light) on the target.",
+                riskContext = "Reveals exact service versions running on routers or lab hosts.",
+                safeRollback = "Read-only TCP connect scan.",
+                requiresTarget = true,
+                commandPreview = "nmap -sV --version-light --top-ports 50 -Pn -T4 <target>",
+                defaultTarget = "10.10.10.1",
             ),
         )
     }

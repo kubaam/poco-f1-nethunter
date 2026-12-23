@@ -85,7 +85,7 @@ import com.ambry.nhcommander.ui.theme.NhRed
 import java.io.File
 
 private val MONO = FontFamily.Monospace
-private val CATEGORIES = listOf("All", "Combined", "Network", "Wi-Fi", "Web & DNS", "Phone")
+private val CATEGORIES = listOf("All", "Combined", "NetHunter", "Network", "Wi-Fi", "Web & DNS", "Phone")
 
 @Composable
 fun WorkbenchApp(viewModel: WorkbenchViewModel) {
@@ -110,9 +110,11 @@ fun WorkbenchApp(viewModel: WorkbenchViewModel) {
         onToggleAutoMonitor = {
             if (state.autoMonitorRunning) viewModel.stopAutoMonitor() else viewModel.startAutoMonitor()
         },
+        onToggleKex = viewModel::toggleKexDesktop,
+        onControlService = viewModel::controlService,
         onSelectAssetTransport = viewModel::setAssetTransportFilter,
         onSoftReset = viewModel::softResetAdapter,
-        onAddAllowlist = viewModel::addAllowlistTarget,
+        onSetCustomTarget = viewModel::setCustomTarget,
         onRunOneTapFull = viewModel::runOneTapFullAssessment,
         onRunCheck = viewModel::executeGuidedCheck,
         onStop = viewModel::stopActiveCommand,
@@ -147,9 +149,11 @@ fun WorkbenchScaffold(
     onSelectScopeNote: (String?) -> Unit,
     onCreateScopeNote: (String, String, String) -> Unit,
     onToggleAutoMonitor: () -> Unit,
+    onToggleKex: (Boolean) -> Unit,
+    onControlService: (String, Boolean) -> Unit,
     onSelectAssetTransport: (String) -> Unit,
     onSoftReset: (String) -> Unit,
-    onAddAllowlist: (String, String) -> Unit,
+    onSetCustomTarget: (String, String) -> Unit,
     onRunOneTapFull: () -> Unit,
     onRunCheck: (GuidedCheck, Boolean?) -> Unit,
     onStop: () -> Unit,
@@ -298,6 +302,8 @@ fun WorkbenchScaffold(
                         onSelectScopeNote = onSelectScopeNote,
                         onToggleDiffFirst = onToggleDiffFirst,
                         onToggleAutoMonitor = onToggleAutoMonitor,
+                        onToggleKex = onToggleKex,
+                        onControlService = onControlService,
                         onSelectAssetTransport = onSelectAssetTransport,
                         onOpenChecksTab = { onSelectTab(WorkbenchTab.CHECKS) },
                     )
@@ -343,7 +349,7 @@ fun WorkbenchScaffold(
         CustomTargetDialog(
             currentTarget = state.targetInput,
             onDismiss = { onToggleCustomTargetDialog(false) },
-            onAdd = onAddAllowlist,
+            onSetTarget = onSetCustomTarget,
         )
     }
 
@@ -490,6 +496,8 @@ private fun EasyReadinessTab(
     onSelectScopeNote: (String?) -> Unit,
     onToggleDiffFirst: (Boolean) -> Unit,
     onToggleAutoMonitor: () -> Unit,
+    onToggleKex: (Boolean) -> Unit,
+    onControlService: (String, Boolean) -> Unit,
     onSelectAssetTransport: (String) -> Unit,
     onOpenChecksTab: () -> Unit,
 ) {
@@ -569,7 +577,7 @@ private fun EasyReadinessTab(
                     OutlinedButton(
                         onClick = onOpenChecksTab,
                         modifier = Modifier.weight(1f),
-                    ) { Text("All 14 Checks", fontSize = 12.sp) }
+                    ) { Text("All ${state.checks.size} Checks", fontSize = 12.sp) }
                 }
                 Row(
                     modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(cs.surface.copy(alpha = 0.6f)).padding(8.dp),
@@ -600,6 +608,83 @@ private fun EasyReadinessTab(
                         ),
                     ) {
                         Text(if (state.autoMonitorRunning) "Stop Loop" else "Start Auto-Monitor", fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+
+        // NetHunter Quick Controls (1-Tap KeX, Services, USB Arsenal, Tools)
+        ElevatedCard(modifier = Modifier.fillMaxWidth().testTag("nh_quick_controls_card")) {
+            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("NetHunter Command Center", fontWeight = FontWeight.Bold, fontSize = 14.5.sp)
+                        Text(
+                            "${r.installedToolsCount} Kali tools · USB: ${r.usbGadgetSummary}",
+                            fontSize = 11.sp,
+                            color = cs.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    StatusChip(
+                        if (r.kexRunning) "KeX ON :5901" else "KeX OFF",
+                        if (r.kexRunning) NhGreen else cs.onSurfaceVariant,
+                    )
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = { onToggleKex(!r.kexRunning) },
+                        enabled = !state.busy,
+                        modifier = Modifier.weight(1f).testTag("btn_toggle_kex"),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (r.kexRunning) cs.error else cs.primary,
+                            contentColor = if (r.kexRunning) cs.onError else cs.onPrimary,
+                        ),
+                    ) {
+                        Text(if (r.kexRunning) "Stop KeX VNC" else "Start KeX VNC", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
+                    OutlinedButton(
+                        onClick = { onControlService("all", true) },
+                        enabled = !state.busy,
+                        modifier = Modifier.weight(1f).testTag("btn_start_all_services"),
+                    ) {
+                        Text("Start All Svcs", fontSize = 12.sp)
+                    }
+                }
+
+                if (r.services.isNotEmpty()) {
+                    Text("Tap a service to Start / Stop:", fontSize = 11.5.sp, color = cs.onSurfaceVariant)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        r.services.forEach { (svc, up) ->
+                            FilterChip(
+                                selected = up,
+                                onClick = { onControlService(svc, !up) },
+                                enabled = !state.busy,
+                                label = { Text("${if (up) "ON" else "OFF"} $svc", fontSize = 10.5.sp) },
+                            )
+                        }
+                    }
+                }
+
+                val quickNhIds = listOf(
+                    "nh_chroot_tools" to "28 Kali Tools",
+                    "nh_usb_arsenal" to "USB Arsenal",
+                    "nh_packet_capture" to "10s Capture",
+                    "nh_wifi_suite" to "Wi-Fi Suite",
+                    "nh_mac_inspect" to "MAC Info",
+                    "nh_mitm_msf_suite" to "MSF & MITM",
+                )
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    quickNhIds.forEach { (id, label) ->
+                        state.checks.find { it.id == id }?.let { chk ->
+                            OutlinedButton(
+                                onClick = { onRunCheck(chk, null) },
+                                enabled = !state.busy,
+                                modifier = Modifier.height(32.dp),
+                            ) { Text(label, fontSize = 11.sp) }
+                        }
                     }
                 }
             }
@@ -1340,23 +1425,23 @@ private fun EasyAuditTab(
 private fun CustomTargetDialog(
     currentTarget: String,
     onDismiss: () -> Unit,
-    onAdd: (String, String) -> Unit,
+    onSetTarget: (String, String) -> Unit,
 ) {
     var ip by remember { mutableStateOf(currentTarget) }
     var label by remember { mutableStateOf("My Device") }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Add Custom Target") },
+        title = { Text("Set Custom Target") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Enter an IP, local subnet, or hostname to allow checking:", fontSize = 12.5.sp)
+                Text("Enter an IP, subnet, or hostname to inspect:", fontSize = 12.5.sp)
                 OutlinedTextField(
                     value = ip,
                     onValueChange = { ip = it },
                     label = { Text("IP / CIDR / Hostname") },
                     singleLine = true,
-                    modifier = Modifier.testTag("input_allowlist_target"),
+                    modifier = Modifier.testTag("input_custom_target"),
                 )
                 OutlinedTextField(
                     value = label,
@@ -1368,9 +1453,9 @@ private fun CustomTargetDialog(
         },
         confirmButton = {
             Button(
-                onClick = { onAdd(ip, label) },
-                modifier = Modifier.testTag("btn_add_allowlist"),
-            ) { Text("Allowlist Target") }
+                onClick = { onSetTarget(ip, label) },
+                modifier = Modifier.testTag("btn_set_custom_target"),
+            ) { Text("Set Target") }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) { Text("Cancel") }

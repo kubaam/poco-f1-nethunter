@@ -83,7 +83,7 @@ cd app
 
 | Module | Purpose | Guardrails & Verification |
 |---|---|---|
-| [`app/`](app/README.md) | Standalone Material 3 / Jetpack Compose APK (`Readiness`, `Checks`, `Pipeline`, `Reports`, `Audit`) | Dry-Run default, `AllowlistValidator`, `FixtureCommandExecutor` fallback, JUnit + Compose `androidTest` |
+| [`app/`](app/README.md) | Standalone Material 3 / Jetpack Compose APK (`Status`, `Checks`, `Auto Report`, `Findings`, `History`) | Zero-CLI NetHunter Command Center (KeX VNC, 28 Kali tools, USB Arsenal, MAC/Packet/Web/Nmap checks), `CommandSanitizer`, `FixtureCommandExecutor`, JUnit + Compose `androidTest` |
 | [`nh-panel/`](nh-panel/app.py) | Loopback companion API/UI (`app.py`), 5-stage pipeline (`pipeline.py`), guardrails (`guardrails.py`), adapter verifier (`adapters.py`) | `127.0.0.1` default, Bearer token for non-loopback, `shell=False`, UTC JSONL audit log, `pytest` suite |
 | [`gpt/fix_gpt.py`](gpt/fix_gpt.py) | Read-only 4096B UFS GPT health auditor, `--dry-run` repair planner, SHA-256 rollback manifest generator | CRC32 validation, overlap check, zero-write audit/dry-run modes, synthetic UFS `pytest` tests |
 | [`postinstall/`](postinstall/setup-all.sh) | Idempotent chroot mounter, service startup, passive wireless inventory helpers, readiness verifier | `bash -n` & `shellcheck` clean, `--dry-run` / `--unmount` / `--stop` rollback flags |

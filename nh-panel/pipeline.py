@@ -50,7 +50,7 @@ _PLAINTEXT_OR_RISKY_PORTS: dict[int, tuple[str, Severity, str, str]] = {
         "Remote Desktop (RDP) port exposed",
         Severity.MEDIUM,
         "Unrestricted RDP exposure invites credential stuffing if NLA is disabled.",
-        "Require Network Level Authentication (NLA) and restrict via VPN/allowlist.",
+        "Require Network Level Authentication (NLA) and restrict via VPN or host firewall.",
     ),
     5901: (
         "VNC / KeX desktop port listening",
@@ -245,7 +245,7 @@ def _finding_for_open_port(asset: str, port: int, service: str, version: str, so
         title = f"Open service detected on port {port}/{service}"
         sev = Severity.INFO
         risk = "Every listening network service expands the host attack surface."
-        rem = f"Verify whether {service} on port {port} is required and restricted to the lab allowlist."
+        rem = f"Verify whether {service} on port {port} is required and properly restricted."
         rule_id = _port_rule_id(port)
 
     ev = f"port={port} service={service}" + (f" product={version}" if version else "")

@@ -36,7 +36,7 @@ class WorkbenchViewModelTest {
     }
 
     @Test
-    fun blocksOutOfScopeTargetAndRecordsAuditEntry() = runTest {
+    fun allowsArbitraryValidTargetAndBlocksInvalidSyntax() = runTest {
         val vm = WorkbenchViewModel(
             liveExecutor = FixtureCommandExecutor(),
             fixtureExecutor = FixtureCommandExecutor(),
@@ -45,14 +45,23 @@ class WorkbenchViewModelTest {
         vm.refreshAll()
         advanceUntilIdle()
 
-        vm.updateTargetInput("10.99.99.99")
         val tlsCheck = vm.uiState.value.checks.first { it.id == "tls_posture" }
+
+        vm.updateTargetInput("10.99.99.99")
         vm.executeGuidedCheck(tlsCheck)
         advanceUntilIdle()
 
-        val latest = vm.uiState.value.auditEntries.first()
-        assertEquals(AuditDecision.BLOCKED, latest.decision)
-        assertEquals("10.99.99.99", latest.target)
+        val allowed = vm.uiState.value.auditEntries.first()
+        assertEquals(AuditDecision.PREVIEWED, allowed.decision)
+        assertEquals("10.99.99.99", allowed.target)
+
+        vm.updateTargetInput("10.99.99.99;id")
+        vm.executeGuidedCheck(tlsCheck)
+        advanceUntilIdle()
+
+        val blocked = vm.uiState.value.auditEntries.first()
+        assertEquals(AuditDecision.BLOCKED, blocked.decision)
+        assertEquals("10.99.99.99;id", blocked.target)
     }
 
     @Test
@@ -227,5 +236,32 @@ class WorkbenchViewModelTest {
         vm.stopAutoMonitor() // before the asserts: a running loop would hang runTest
         assertNotNull(vm.uiState.value.pipelineResult)
         assertEquals(tabBefore, vm.uiState.value.activeTab)
+    }
+
+    @Test
+    fun netHunterQuickControlsAndGuidedChecksWorkInOneTap() = runTest {
+        val vm = WorkbenchViewModel(
+            liveExecutor = FixtureCommandExecutor(),
+            fixtureExecutor = FixtureCommandExecutor(),
+            utcNow = { "2026-12-23T00:00:00Z" },
+            initialDryRun = false,
+        )
+        vm.refreshAll()
+        advanceUntilIdle()
+
+        assertEquals(28, vm.uiState.value.readiness.installedToolsCount)
+
+        vm.toggleKexDesktop(true)
+        advanceUntilIdle()
+        assertTrue(vm.uiState.value.readiness.kexRunning)
+
+        vm.controlService("ssh", true)
+        advanceUntilIdle()
+        assertEquals(AuditDecision.COMPLETED, vm.uiState.value.auditEntries.first().decision)
+
+        val chrootCheck = vm.uiState.value.checks.first { it.id == "nh_chroot_tools" }
+        vm.executeGuidedCheck(chrootCheck, forceDryRun = false)
+        advanceUntilIdle()
+        assertEquals("PASSED", vm.uiState.value.checkOutcomes["nh_chroot_tools"]?.status)
     }
 }

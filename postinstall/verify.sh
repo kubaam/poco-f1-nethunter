@@ -14,6 +14,15 @@ for t in nmap openssl iw ip ss python3 jq tmux sqlite3 curl; do
   fi
 done
 
+echo "=== nethunter kali suite ==="
+for t in aircrack-ng airodump-ng wifite hcxdumptool bettercap responder sqlmap hydra nikto gobuster ffuf msfconsole macchanger tcpdump tshark kismet tigervncserver mitmproxy wpscan john hashcat; do
+  if command -v "$t" >/dev/null 2>&1; then
+    echo "ok      $t"
+  else
+    echo "opt-off $t"
+  fi
+done
+
 echo "=== optional hardening adapters ==="
 for opt in lynis chkrootkit testssl.sh; do
   if command -v "$opt" >/dev/null 2>&1; then

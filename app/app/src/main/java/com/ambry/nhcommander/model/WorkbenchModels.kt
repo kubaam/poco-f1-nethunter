@@ -152,13 +152,11 @@ data class DeviceReadiness(
     val rfAdapters: List<RfAdapterCapability> = emptyList(),
     val services: Map<String, Boolean> = emptyMap(),
     val listeningPorts: List<String> = emptyList(),
+    val kexRunning: Boolean = false,
+    val usbGadgetSummary: String = "unknown",
+    val installedToolsCount: Int = 0,
+    val installedTools: Map<String, Boolean> = emptyMap(),
     val provenance: Provenance = Provenance.MOCKED_FIXTURE,
-)
-
-data class AllowlistEntry(
-    val value: String,
-    val label: String,
-    val addedAtUtc: String,
 )
 
 data class GuidedCheck(
@@ -296,7 +294,6 @@ data class WorkbenchUiState(
     val scopeNotes: List<ScopeNote> = emptyList(),
     val selectedScopeNoteId: String? = null,
     val targetInput: String = "127.0.0.1",
-    val allowlist: List<AllowlistEntry> = emptyList(),
     val checks: List<GuidedCheck> = emptyList(),
     val checkOutcomes: Map<String, CheckOutcome> = emptyMap(),
     val adapters: List<AdapterStatus> = emptyList(),
