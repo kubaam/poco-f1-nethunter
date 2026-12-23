@@ -1,0 +1,24 @@
+# Consistency: put this annotation on the database pod, K8up then stores the dump instead of live files:
+#   k8up.io/backupcommand: sh -c 'pg_dump -U demo demo'
+# Missed run: alert when the last good backup is older than 26 hours, look at the job log, start a Backup by hand.
+apiVersion: k8up.io/v1
+kind: Schedule
+metadata:
+  name: demo
+  namespace: demo
+spec:
+  backend:
+    repoPasswordSecretRef: { name: backup-repo, key: password }
+    s3:
+      endpoint: https://s3.example.com
+      bucket: demo-backups
+      accessKeyIDSecretRef: { name: backup-s3, key: username }
+      secretAccessKeySecretRef: { name: backup-s3, key: password }
+  backup:
+    schedule: "0 2 * * *"
+    failedJobsHistoryLimit: 3
+  check:
+    schedule: "0 4 * * 0"
+  prune:
+    schedule: "0 5 * * 0"
+    retention: { keepDaily: 7, keepWeekly: 4 }

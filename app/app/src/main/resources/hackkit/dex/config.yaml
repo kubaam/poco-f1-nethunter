@@ -1,0 +1,18 @@
+issuer: http://127.0.0.1:15556/dex
+storage:
+  type: memory
+web:
+  http: 127.0.0.1:15556
+oauth2:
+  skipApprovalScreen: true
+staticClients:
+  - id: intranet
+    name: Intranet
+    public: true
+    redirectURIs: ["http://127.0.0.1:15555/callback"]
+connectors:
+  # Practice directory with one fictional person. For a company use type "ldap" with
+  # groupSearch, which fills the same "groups" claim.
+  - type: mockCallback
+    id: directory
+    name: Practice directory

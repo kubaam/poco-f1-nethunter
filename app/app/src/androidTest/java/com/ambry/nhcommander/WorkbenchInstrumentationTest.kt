@@ -8,6 +8,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.ambry.nhcommander.domain.HackKitCatalog
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -50,6 +51,16 @@ class WorkbenchInstrumentationTest {
         composeRule.onNodeWithTag("btn_run_rf_selftest").performClick()
         composeRule.waitUntil(timeoutMillis = 15_000) {
             composeRule.onAllNodesWithTag("btn_run_rf_selftest").fetchSemanticsNodes().isNotEmpty()
+        }
+
+        // 3b. Hack Kit: every category opens and shows a one-tap tool
+        composeRule.onNodeWithTag("tab_hackkit").performClick()
+        HackKitCatalog.categories.forEach { category ->
+            composeRule.onNodeWithTag("kit_category_$category").performScrollTo().performClick()
+            val last = HackKitCatalog.inCategory(category).last()
+            composeRule.onNodeWithTag("kit_tab_${last.id}").performScrollTo().performClick()
+            composeRule.onNodeWithText(last.summary).assertIsDisplayed()
+            composeRule.onNodeWithTag("btn_kit_run").assertIsDisplayed()
         }
 
         // 4. Auto Report tab

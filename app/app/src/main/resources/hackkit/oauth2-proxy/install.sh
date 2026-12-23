@@ -1,0 +1,1 @@
+hk_bin oauth2-proxy https://github.com/oauth2-proxy/oauth2-proxy/releases/download/v7.15.6/oauth2-proxy-v7.15.6.linux-arm64.tar.gz 3593e50daa517eaa8f8d0966b95786a61a4cdf491694dc9091b8cd32daa85d56 oauth2-proxy-v7.15.6.linux-arm64/oauth2-proxy

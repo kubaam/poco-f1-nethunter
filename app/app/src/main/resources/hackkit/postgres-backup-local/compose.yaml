@@ -1,0 +1,24 @@
+# Runs on a computer with Docker. The password is read from a file, never written here.
+services:
+  db:
+    image: postgres:17
+    environment: { POSTGRES_USER: demo, POSTGRES_DB: demo, POSTGRES_PASSWORD_FILE: /run/secrets/db_password }
+    secrets: [db_password]
+    volumes: ["db:/var/lib/postgresql/data"]
+  backup:
+    image: prodrigestivill/postgres-backup-local:17
+    depends_on: [db]
+    environment:
+      POSTGRES_HOST: db
+      POSTGRES_DB: demo
+      POSTGRES_USER: demo
+      POSTGRES_PASSWORD_FILE: /run/secrets/db_password
+      SCHEDULE: "@daily"
+      BACKUP_KEEP_DAYS: 7
+      BACKUP_KEEP_WEEKS: 4
+      BACKUP_KEEP_MONTHS: 6
+    secrets: [db_password]
+    volumes: ["backups:/backups"]
+volumes: { db: {}, backups: {} }
+secrets:
+  db_password: { file: ./db_password.txt }

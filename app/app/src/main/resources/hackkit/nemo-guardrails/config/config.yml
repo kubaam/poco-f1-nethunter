@@ -1,0 +1,7 @@
+# No model is configured: this rail decides with plain rules before any AI call.
+# Add your model under "models:" once the policy does what you want.
+models: []
+rails:
+  input:
+    flows:
+      - support policy

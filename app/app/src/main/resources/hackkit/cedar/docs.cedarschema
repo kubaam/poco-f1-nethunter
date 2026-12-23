@@ -1,0 +1,7 @@
+entity Role;
+entity User in [Role];
+entity Assistant;
+entity Document { shared: Bool };
+
+action summarize appliesTo { principal: [User, Assistant], resource: Document };
+action publish appliesTo { principal: [User, Assistant], resource: Document };

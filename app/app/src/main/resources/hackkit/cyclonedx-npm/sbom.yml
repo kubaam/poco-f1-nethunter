@@ -1,0 +1,19 @@
+# Save as .github/workflows/sbom.yml. Pin the actions to a full commit SHA before you use it.
+name: SBOM
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: read
+jobs:
+  sbom:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm ci --ignore-scripts # fails when package-lock.json does not match
+      - run: npx --yes @cyclonedx/cyclonedx-npm@7.0.1 --omit dev --output-reproducible --output-file sbom.cdx.json
+      - uses: actions/upload-artifact@v4
+        with: { name: sbom, path: sbom.cdx.json, retention-days: 90 }

@@ -1,0 +1,26 @@
+# Learning configuration. The demo adds random secrets through environment variables.
+server:
+  address: tcp://127.0.0.1:19091
+log:
+  level: warn
+session:
+  cookies:
+    - domain: example.com
+      authelia_url: https://auth.example.com
+storage:
+  local:
+    path: work/db.sqlite3
+notifier:
+  filesystem:
+    filename: work/mail.txt
+authentication_backend:
+  file:
+    path: work/users.yml
+access_control:
+  default_policy: deny
+  rules:
+    - domain: help.example.com
+      policy: bypass
+    - domain: dashboard.example.com
+      policy: two_factor
+      subject: group:admins

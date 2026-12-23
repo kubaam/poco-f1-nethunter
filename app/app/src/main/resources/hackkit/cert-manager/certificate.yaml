@@ -1,0 +1,18 @@
+# Watch: certmanager_certificate_expiration_timestamp_seconds and
+# certmanager_certificate_ready_status. Alert before renewBefore has passed.
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: shop-staging
+  namespace: staging
+spec:
+  secretName: shop-staging-tls
+  dnsNames: [shop.staging.example.com]
+  duration: 2160h # 90 days
+  renewBefore: 720h # 30 days
+  privateKey:
+    rotationPolicy: Always
+  issuerRef:
+    group: cert-manager.io
+    kind: Issuer
+    name: letsencrypt-staging

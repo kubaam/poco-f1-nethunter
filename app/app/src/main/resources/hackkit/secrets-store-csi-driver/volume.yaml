@@ -1,0 +1,35 @@
+# Fill in "provider" and "parameters" from your provider's documentation.
+# Rotation: enable the driver's rotation feature and make the app re-read the file.
+# Values used as environment variables need a pod restart, mounted files do not.
+apiVersion: secrets-store.csi.x-k8s.io/v1
+kind: SecretProviderClass
+metadata:
+  name: demo-credential
+  namespace: demo
+spec:
+  provider: vault # or azure, gcp, aws
+  parameters:
+    vaultAddress: https://vault.example.com
+    roleName: demo-reader
+    objects: |
+      - objectName: api-key
+        secretPath: secret/data/demo
+        secretKey: api_key
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: demo
+  namespace: demo
+spec:
+  containers:
+    - name: app
+      image: registry.example.com/demo:1.0.0
+      volumeMounts:
+        - { name: credential, mountPath: /run/credential, readOnly: true }
+  volumes:
+    - name: credential
+      csi:
+        driver: secrets-store.csi.k8s.io
+        readOnly: true
+        volumeAttributes: { secretProviderClass: demo-credential }

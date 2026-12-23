@@ -1,0 +1,4 @@
+raise "Ask the user before sending an invitation" if:
+    (call: ToolCall)
+    call is tool:send_invitation
+    not call.function.arguments.confirmed_by_user

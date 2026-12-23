@@ -1,0 +1,2 @@
+# These files run inside Linux: CRLF would break them.
+app/app/src/main/resources/hackkit/** text eol=lf

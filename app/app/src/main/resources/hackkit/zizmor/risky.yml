@@ -1,0 +1,8 @@
+name: Risky example
+on: pull_request
+jobs:
+  greet:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: echo "Title is ${{ github.event.pull_request.title }}"

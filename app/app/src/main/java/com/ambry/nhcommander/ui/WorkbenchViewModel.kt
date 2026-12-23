@@ -11,6 +11,7 @@ import com.ambry.nhcommander.data.ObservedAssetInput
 import com.ambry.nhcommander.domain.AdapterRegistry
 import com.ambry.nhcommander.domain.AssessmentPipeline
 import com.ambry.nhcommander.domain.CommandSanitizer
+import com.ambry.nhcommander.domain.HackKitCatalog
 import com.ambry.nhcommander.domain.Parsers
 import com.ambry.nhcommander.domain.RfEngine
 import com.ambry.nhcommander.model.AuditDecision
@@ -23,6 +24,10 @@ import com.ambry.nhcommander.model.ExecutionMode
 import com.ambry.nhcommander.model.ExportFormat
 import com.ambry.nhcommander.model.Finding
 import com.ambry.nhcommander.model.GuidedCheck
+import com.ambry.nhcommander.model.HackKitPhase
+import com.ambry.nhcommander.model.HackKitRun
+import com.ambry.nhcommander.model.HackKitState
+import com.ambry.nhcommander.model.HackKitTool
 import com.ambry.nhcommander.model.Provenance
 import com.ambry.nhcommander.model.QuickTargetChip
 import com.ambry.nhcommander.model.Severity
@@ -58,6 +63,7 @@ class WorkbenchViewModel(
             checks = builtInChecks(),
             importedReportText = "",
             importedFormatLabel = "None (Live Hardware Mode)",
+            hackKit = HackKitCatalog.tools.first().let { HackKitState(category = it.category, toolId = it.id) },
             quickTargets = listOf(
                 QuickTargetChip("This Phone", "127.0.0.1", "Internal phone services"),
             ),
@@ -275,6 +281,7 @@ class WorkbenchViewModel(
             _uiState.update { it.copy(busy = true, liveStatusHeadline = "Checking phone & Wi-Fi status…") }
             val exec = activeExecutor()
             val readiness = exec.probeReadiness()
+            if (readiness.chrootPresent && !_uiState.value.hackKit.running) refreshHackKitStatus(exec)
             val bins = exec.probeChrootBinaries(AdapterRegistry.pinnedAdapters.map { it.requiredBinary })
             val adapters = AdapterRegistry.pinnedAdapters.map { spec ->
                 AdapterRegistry.verifyAdapter(spec, binaryPresent = bins[spec.requiredBinary] == true)
@@ -340,6 +347,92 @@ class WorkbenchViewModel(
 
     fun selectTab(tab: WorkbenchTab) {
         _uiState.update { it.copy(activeTab = tab) }
+    }
+
+    private var hackKitJob: kotlinx.coroutines.Job? = null
+
+    private fun updateHackKit(change: (HackKitState) -> HackKitState) =
+        _uiState.update { it.copy(hackKit = change(it.hackKit)) }
+
+    fun selectHackKitCategory(category: String) {
+        val first = HackKitCatalog.inCategory(category).firstOrNull() ?: return
+        updateHackKit { it.copy(category = category, toolId = first.id) }
+    }
+
+    fun selectHackKitTool(toolId: String) = updateHackKit { it.copy(toolId = toolId) }
+
+    /** Sets up and tries the given tools one after another. A failure does not stop the rest. */
+    fun runHackKit(tools: List<HackKitTool>) {
+        if (_uiState.value.hackKit.running || tools.isEmpty()) return
+        if (_uiState.value.dryRunMode) {
+            tools.forEach { tool ->
+                val plan = listOf("Preview only, nothing was started. This would run:") + HackKitCatalog.installScript(tool).trim().lines()
+                updateHackKit { it.copy(runs = it.runs + (tool.id to HackKitRun(HackKitPhase.PREVIEW, plan))) }
+                recordAudit("hackkit_${tool.id}", "chroot", ExecutionMode.DRY_RUN, AuditDecision.PREVIEWED, "Preview ${tool.name}", "Nothing changed.")
+            }
+            return
+        }
+        if (!_uiState.value.readiness.chrootPresent) {
+            _uiState.update { it.copy(bannerMessage = "Hack Kit needs root and the Kali chroot. Turn on Demo Mode to look around.") }
+            return
+        }
+        updateHackKit { kit -> kit.copy(runs = kit.runs + tools.associate { it.id to HackKitRun(HackKitPhase.WAITING) }) }
+        // Fixed for the whole queue: switching Demo Mode halfway must not start real installs.
+        val demo = _uiState.value.demoFixtureMode
+        val exec = activeExecutor()
+        hackKitJob = viewModelScope.launch {
+            _uiState.update { it.copy(busy = true, bannerMessage = null) }
+            tools.forEachIndexed { index, tool ->
+                _uiState.update { it.copy(liveStatusHeadline = "Hack Kit ${index + 1}/${tools.size}: ${tool.name}…") }
+                runHackKitTool(tool, exec, demo)
+            }
+            val failed = tools.filter { _uiState.value.hackKit.runs[it.id]?.phase == HackKitPhase.FAILED }
+            _uiState.update {
+                it.copy(
+                    busy = false,
+                    liveStatusHeadline = if (failed.isEmpty()) "Hack Kit: everything works" else "Hack Kit: ${failed.size} did not finish",
+                    bannerMessage = failed.takeIf { f -> f.isNotEmpty() }?.joinToString(prefix = "Did not finish: ") { f -> f.name },
+                )
+            }
+        }
+    }
+
+    private suspend fun runHackKitTool(tool: HackKitTool, exec: CommandExecutor, demo: Boolean) {
+        updateHackKit { it.copy(runs = it.runs + (tool.id to HackKitRun(HackKitPhase.RUNNING))) }
+        exec.streamChroot(
+            innerCommand = HackKitCatalog.buildRunCommand(tool),
+            onLine = { line ->
+                updateHackKit { kit ->
+                    val run = kit.runs[tool.id]
+                    if (run?.phase != HackKitPhase.RUNNING) kit
+                    else kit.copy(runs = kit.runs + (tool.id to run.copy(lines = (run.lines + line).takeLast(400))))
+                }
+            },
+            onComplete = {},
+        )
+        // The launcher's exit code is not reliable, so the runner prints its own result as the last line.
+        val lines = _uiState.value.hackKit.runs[tool.id]?.lines.orEmpty()
+        val passed = lines.lastOrNull { it.startsWith(HackKitCatalog.RESULT_PREFIX) } == HackKitCatalog.RESULT_OK
+        updateHackKit { kit ->
+            kit.copy(
+                runs = kit.runs + (tool.id to HackKitRun(
+                    if (passed) HackKitPhase.PASSED else HackKitPhase.FAILED,
+                    lines.filterNot { it.startsWith(HackKitCatalog.RESULT_PREFIX) },
+                )),
+                passed = if (passed) kit.passed + tool.id else kit.passed - tool.id,
+            )
+        }
+        recordAudit(
+            "hackkit_${tool.id}", "chroot", if (demo) ExecutionMode.MOCKED else ExecutionMode.LIVE,
+            if (passed) AuditDecision.COMPLETED else AuditDecision.FAILED,
+            "${tool.name}: ${if (passed) "set up and tried" else "did not finish"}",
+            "Remove it with: rm -r ${HackKitCatalog.ROOT}/${tool.id}",
+        )
+    }
+
+    private suspend fun refreshHackKitStatus(exec: CommandExecutor) {
+        val lines = exec.runChroot(HackKitCatalog.STATUS_COMMAND).getOrDefault(emptyList())
+        updateHackKit { it.copy(passed = HackKitCatalog.parseStatus(lines)) }
     }
 
     fun setCheckCategoryFilter(category: String) {
@@ -954,6 +1047,12 @@ class WorkbenchViewModel(
     }
 
     fun stopActiveCommand() {
+        hackKitJob?.cancel()
+        updateHackKit { kit ->
+            kit.copy(runs = kit.runs.filterValues { it.phase != HackKitPhase.WAITING }.mapValues { (_, run) ->
+                if (run.phase == HackKitPhase.RUNNING) run.copy(phase = HackKitPhase.FAILED, lines = run.lines + "Stopped by you.") else run
+            })
+        }
         viewModelScope.launch {
             liveExecutor.stopActive()
             _uiState.update { it.copy(busy = false, liveStatusHeadline = "Stopped") }

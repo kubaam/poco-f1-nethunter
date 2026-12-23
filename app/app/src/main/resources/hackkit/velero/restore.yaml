@@ -1,0 +1,11 @@
+# Rehearsal: restores the namespace "shop" next to the live one, as "shop-test".
+apiVersion: velero.io/v1
+kind: Restore
+metadata:
+  name: shop-rehearsal
+  namespace: velero
+spec:
+  backupName: shop-daily-20260101020000 # pick one from: velero backup get
+  includedNamespaces: [shop]
+  namespaceMapping:
+    shop: shop-test

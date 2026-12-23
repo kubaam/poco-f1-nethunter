@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# Copy to .git/hooks/pre-commit and make it executable.
+# --redact hides the value, so the alert itself never leaks the secret.
+exec gitleaks git --pre-commit --staged --redact --no-banner --verbose

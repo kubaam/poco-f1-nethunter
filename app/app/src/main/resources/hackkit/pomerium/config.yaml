@@ -1,0 +1,17 @@
+# Secrets come from the environment: SHARED_SECRET, COOKIE_SECRET, IDP_CLIENT_SECRET.
+# Stage a change: copy the route to wiki-test.example.com, try it, then edit the real route.
+address: 127.0.0.1:18444
+http_redirect_addr: ""
+insecure_server: true
+authenticate_service_url: https://authenticate.example.com
+idp_provider: oidc
+idp_provider_url: https://login.example.com
+idp_client_id: pomerium
+routes:
+  - from: https://wiki.example.com
+    to: http://127.0.0.1:18095
+    policy:
+      - allow:
+          and:
+            - domain: { is: example.com } # verified e-mail domain
+            - claim/groups: engineering # group claim from the identity provider

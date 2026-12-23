@@ -1,0 +1,2 @@
+hk_bin spire-server https://github.com/spiffe/spire/releases/download/v1.17.0/spire-1.17.0-linux-arm64-musl.tar.gz 4344a8ebebdcb99f87d23ce2c9cae9461fc3b80671a360ae6c4534eef56cc150 spire-1.17.0/bin/spire-server
+hk_bin spire-agent https://github.com/spiffe/spire/releases/download/v1.17.0/spire-1.17.0-linux-arm64-musl.tar.gz 4344a8ebebdcb99f87d23ce2c9cae9461fc3b80671a360ae6c4534eef56cc150 spire-1.17.0/bin/spire-agent

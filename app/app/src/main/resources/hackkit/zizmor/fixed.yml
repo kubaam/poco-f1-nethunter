@@ -1,0 +1,15 @@
+name: Fixed example
+on: pull_request
+permissions: {}
+concurrency:
+  group: greet-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  greet:
+    name: Greet
+    runs-on: ubuntu-latest
+    steps:
+      - name: Show the title
+        env:
+          TITLE: ${{ github.event.pull_request.title }}
+        run: echo "Title is $TITLE"

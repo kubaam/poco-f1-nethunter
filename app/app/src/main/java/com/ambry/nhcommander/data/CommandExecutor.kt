@@ -1,6 +1,7 @@
 package com.ambry.nhcommander.data
 
 import com.ambry.nhcommander.domain.CommandSanitizer
+import com.ambry.nhcommander.domain.HackKitCatalog
 import com.ambry.nhcommander.model.DeviceReadiness
 import com.ambry.nhcommander.model.Provenance
 import com.topjohnwu.superuser.Shell
@@ -258,8 +259,11 @@ class LibsuCommandExecutor : CommandExecutor {
                 }
             }
             val code = runCatching { process.waitFor() }.getOrDefault(0)
-            activeProcess = null
-            activePgid = null
+            // A newer run may already own these fields.
+            if (activeProcess === process) {
+                activeProcess = null
+                activePgid = null
+            }
             onComplete(code)
         }
     }
@@ -346,6 +350,12 @@ class FixtureCommandExecutor(
         onLine: (String) -> Unit,
         onComplete: (Int) -> Unit,
     ) {
+        if (innerCommand.contains("HK_ID=")) {
+            onLine("[MOCKED_FIXTURE] Demo Mode: nothing was installed.")
+            onLine(HackKitCatalog.RESULT_OK)
+            onComplete(0)
+            return
+        }
         onLine("[MOCKED_FIXTURE] Running check: $innerCommand")
         onLine("Host: 127.0.0.1 ()\tPorts: 22/open/tcp//ssh///, 80/open/tcp//http///")
         onComplete(0)

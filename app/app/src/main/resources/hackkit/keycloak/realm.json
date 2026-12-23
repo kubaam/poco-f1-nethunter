@@ -1,0 +1,35 @@
+{
+  "realm": "demo",
+  "enabled": true,
+  "registrationAllowed": false,
+  "bruteForceProtected": true,
+  "roles": { "realm": [{ "name": "reader" }, { "name": "editor" }] },
+  "clients": [
+    {
+      "clientId": "wiki",
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "redirectUris": ["https://wiki.example.com/callback"],
+      "webOrigins": ["https://wiki.example.com"],
+      "attributes": {
+        "pkce.code.challenge.method": "S256",
+        "post.logout.redirect.uris": "https://wiki.example.com/bye",
+        "backchannel.logout.url": "https://wiki.example.com/backchannel-logout"
+      }
+    },
+    {
+      "clientId": "reports",
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "redirectUris": ["https://reports.example.com/callback"],
+      "webOrigins": ["https://reports.example.com"],
+      "attributes": {
+        "pkce.code.challenge.method": "S256",
+        "post.logout.redirect.uris": "https://reports.example.com/bye",
+        "backchannel.logout.url": "https://reports.example.com/backchannel-logout"
+      }
+    }
+  ]
+}

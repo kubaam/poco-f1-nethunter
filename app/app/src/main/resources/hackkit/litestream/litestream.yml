@@ -1,0 +1,8 @@
+# Lag: compare "litestream ltx <db>" with the clock and alert after 5 minutes.
+# Cutover: restore to a NEW file, check it, stop the app, then switch the path.
+dbs:
+  - path: ${DEMO_DB}
+    replica:
+      type: file # use "s3" with bucket and region for real backups
+      path: ${DEMO_REPLICA}
+      sync-interval: 1s

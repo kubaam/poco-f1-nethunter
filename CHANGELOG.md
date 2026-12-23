@@ -1,5 +1,12 @@
 # Changelog
 
+## v2.4.0 — Hack Kit: 75 Tools, One Tab Each
+
+- New **Hack Kit** tab: AI & privacy, Secrets, Access, Supply chain and Recovery. Every tool has its own tab with a plain-English explanation, ready-made files and an AI prompt.
+- **Do it for me** installs a tool in the Kali chroot and tries it with fictional data. One button sets up a whole category.
+- Downloads are pinned to SHA-256 checksums or exact versions, demos stay on localhost and use throwaway databases.
+- Tested on a POCO F1 (kernel 4.9). Tools that need a cluster, Docker or a newer kernel are marked **Needs a server**.
+
 ## v2.3.0 — Full NetHunter Suite & One-Tap Command Center
 - **Added:** One-Tap **NetHunter Command Center** card in `NH Commander` (`app/`) and `nh-panel` (`nh-panel/app.py`) — start/stop KeX VNC (`127.0.0.1:5901`), toggle chroot services (`ssh`, `postgresql`, `apache2`, `dnsmasq`, `nh-panel`, or all), inspect USB Arsenal ConfigFS gadgets, and launch 1-tap NetHunter checks with zero typing.
 - **Added:** 10 new automated, timeout-bounded guided NetHunter checks (`nh_chroot_tools`, `nh_kex_status`, `nh_usb_arsenal`, `nh_mac_inspect`, `nh_packet_capture`, `nh_wifi_suite`, `nh_mitm_msf_suite`, `nh_nikto_scan`, `nh_dir_discovery`, `nh_nmap_deep`) under the new `NetHunter`, `Web & DNS`, and `Network` tabs.

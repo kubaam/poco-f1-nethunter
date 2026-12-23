@@ -1,0 +1,8 @@
+# Save as .sops.yaml in the root of your repository. Replace the placeholder recipients.
+# Rotation: add the new recipient, run "sops updatekeys <file>", remove the old one,
+# run "sops updatekeys" again, then "sops rotate -i <file>" to change the data key.
+creation_rules:
+  - path_regex: secrets/staging/.*\.yaml$
+    age: STAGING_PUBLIC_KEY
+  - path_regex: secrets/production/.*\.yaml$
+    age: PRODUCTION_PUBLIC_KEY

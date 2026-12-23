@@ -1,0 +1,16 @@
+# Rotation: 1) ship old + new root together, 2) reissue every certificate from the new root,
+# 3) remove the old root only when no live certificate chains to it for 7 days.
+apiVersion: trust.cert-manager.io/v1alpha1
+kind: Bundle
+metadata:
+  name: company-roots
+spec:
+  sources:
+    - configMap: { name: root-ca-old, key: ca.crt }
+    - configMap: { name: root-ca-new, key: ca.crt }
+  target:
+    configMap:
+      key: ca-bundle.crt
+    namespaceSelector:
+      matchLabels:
+        trust: company-roots

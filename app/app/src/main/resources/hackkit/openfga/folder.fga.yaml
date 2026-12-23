@@ -1,0 +1,27 @@
+name: Team folder
+model: |
+  model
+    schema 1.1
+  type user
+  type team
+    relations
+      define member: [user]
+  type folder
+    relations
+      define viewer: [user, team#member]
+  type file
+    relations
+      define parent: [folder]
+      define editor: [user]
+      define viewer: [user] or editor or viewer from parent
+tuples:
+  - { user: "user:ana", relation: member, object: "team:design" }
+  - { user: "team:design#member", relation: viewer, object: "folder:plans" }
+  - { user: "folder:plans", relation: parent, object: "file:roadmap" }
+  - { user: "user:ben", relation: editor, object: "file:roadmap" }
+tests:
+  - name: reading is inherited, editing is not
+    check:
+      - { user: "user:ana", object: "file:roadmap", assertions: { viewer: true, editor: false } }
+      - { user: "user:ben", object: "file:roadmap", assertions: { viewer: true, editor: true } }
+      - { user: "user:guest", object: "file:roadmap", assertions: { viewer: false, editor: false } }

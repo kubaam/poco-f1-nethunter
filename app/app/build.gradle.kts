@@ -11,8 +11,8 @@ android {
         applicationId = "com.ambry.nhcommander"
         minSdk = 26
         targetSdk = 34
-        versionCode = 5
-        versionName = "2.3.0-nethunter-suite"
+        versionCode = 6
+        versionName = "2.4.0-hack-kit"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 

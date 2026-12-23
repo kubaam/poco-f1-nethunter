@@ -1,0 +1,19 @@
+define bot send to human
+  "Refunds are handled by a person. I am passing this conversation to our support team."
+
+define bot refuse card details
+  "Please do not share card details here. We never ask for them in chat."
+
+define bot answer product question
+  "Happy to help with that product question."
+
+define subflow support policy
+  $decision = execute support_decision
+  if $decision == "human"
+    bot send to human
+    stop
+  if $decision == "card"
+    bot refuse card details
+    stop
+  bot answer product question
+  stop

@@ -1,0 +1,2 @@
+hk_apt postgresql
+hk_bin wal-g https://github.com/wal-g/wal-g/releases/download/v3.0.10/wal-g-pg-22.04-aarch64.tar.gz d1b720fc1f6f716939fbf29c32b755994dd96a9b374de03cdab607d036bfaea7 wal-g-pg-22.04-aarch64

@@ -1,0 +1,1158 @@
+[
+ {
+  "id": "presidio",
+  "name": "Presidio",
+  "category": "AI & privacy",
+  "url": "https://github.com/data-privacy-stack/presidio",
+  "summary": "Hide personal data before sending text to an AI model.",
+  "task": "Draft a pre-processing function for support tickets. Mask phone numbers and emails, preserve issue IDs and show the expected output for a fictional ticket. Explain what might still need human review.",
+  "shows": "A support ticket before and after masking.",
+  "next": "Open mask_ticket.py, replace the sample text with your own ticket and check names and addresses by eye.",
+  "runsOnPhone": true,
+  "storageMb": 300,
+  "files": [
+   "mask_ticket.py"
+  ]
+ },
+ {
+  "id": "nemo-guardrails",
+  "name": "NeMo Guardrails",
+  "category": "AI & privacy",
+  "url": "https://github.com/NVIDIA-NeMo/Guardrails",
+  "summary": "Keep an AI assistant within its support role.",
+  "task": "Draft a customer support policy that answers product questions, sends refunds to a person and never requests card details. Include a short example conversation for each decision.",
+  "shows": "Three customer messages and the decision for each: answer, hand to a person, refuse card details.",
+  "next": "Edit the rules in config/actions.py, then connect your AI model in config/config.yml.",
+  "runsOnPhone": true,
+  "storageMb": 320,
+  "files": [
+   "config/actions.py",
+   "config/config.yml",
+   "config/rails.co",
+   "try_policy.py"
+  ]
+ },
+ {
+  "id": "guardrails-ai",
+  "name": "Guardrails AI",
+  "category": "AI & privacy",
+  "url": "https://github.com/guardrails-ai/guardrails",
+  "summary": "Check generated responses before showing them to users.",
+  "task": "Design a validator for product recommendations. Only allow IDs in a supplied catalog, require a reason and return a clear fallback when the result is invalid.",
+  "shows": "A valid product tip passes, three bad ones are replaced by a safe answer.",
+  "next": "Put your own product IDs into CATALOG in recommendation_guard.py.",
+  "runsOnPhone": true,
+  "storageMb": 480,
+  "files": [
+   "recommendation_guard.py"
+  ]
+ },
+ {
+  "id": "invariant",
+  "name": "Invariant",
+  "category": "AI & privacy",
+  "url": "https://github.com/invariantlabs-ai/invariant",
+  "summary": "Set rules for the actions an AI agent can take.",
+  "task": "Write a policy for a calendar assistant that may read a schedule but needs user confirmation before sending invitations. Include two synthetic event traces with expected decisions.",
+  "shows": "Reading a calendar is allowed, an invitation without your yes is blocked.",
+  "next": "Add your own tool names to calendar.policy.",
+  "runsOnPhone": true,
+  "storageMb": 180,
+  "files": [
+   "calendar.policy",
+   "check_traces.py"
+  ]
+ },
+ {
+  "id": "modelscan",
+  "name": "ModelScan",
+  "category": "AI & privacy",
+  "url": "https://github.com/protectai/modelscan",
+  "summary": "Check saved model files before loading them.",
+  "task": "Design an intake process for model artifacts that keeps unreviewed files out of the model loader. Map a clean, flagged or unsupported file to its next review step. Do not fetch or load models.",
+  "shows": "Three sample files sorted into approved, quarantine and manual review.",
+  "next": "Run intake.sh on a model file before any program opens it.",
+  "runsOnPhone": true,
+  "storageMb": 160,
+  "files": [
+   "intake.sh",
+   "make_samples.py"
+  ]
+ },
+ {
+  "id": "pydantic",
+  "name": "Pydantic",
+  "category": "AI & privacy",
+  "url": "https://github.com/pydantic/pydantic",
+  "summary": "Validate the arguments an agent sends to a tool.",
+  "task": "Define a strict schema for a draft invoice tool. Use integer cents, a supported currency and an explicit recipient ID. Reject extra fields and show validation tests.",
+  "shows": "One correct invoice is accepted and five wrong ones are refused with the reason.",
+  "next": "Change the fields in DraftInvoice to match your own tool.",
+  "runsOnPhone": true,
+  "storageMb": 100,
+  "files": [
+   "invoice_tool.py"
+  ]
+ },
+ {
+  "id": "instructor",
+  "name": "Instructor",
+  "category": "AI & privacy",
+  "url": "https://github.com/567-labs/instructor",
+  "summary": "Turn free-form model responses into typed records.",
+  "task": "Draft a structured extractor for task owners, due dates and actions in meeting notes. Keep missing fields empty, limit retries and show how a human can review uncertain items.",
+  "shows": "Meeting notes turned into tasks, with unclear ones marked for a person.",
+  "next": "Swap the fake model for your AI provider, the comment at the top shows how.",
+  "runsOnPhone": true,
+  "storageMb": 160,
+  "files": [
+   "meeting_actions.py"
+  ]
+ },
+ {
+  "id": "marshmallow",
+  "name": "Marshmallow",
+  "category": "AI & privacy",
+  "url": "https://github.com/marshmallow-code/marshmallow",
+  "summary": "Keep private fields out of API responses.",
+  "task": "Define separate public and internal schemas for a fictional user profile. Include a serialization test confirming that billing details never appear in the public output.",
+  "shows": "The same user as an internal record and as a public one without billing data.",
+  "next": "Copy the two-schema pattern to your own API.",
+  "runsOnPhone": true,
+  "storageMb": 90,
+  "files": [
+   "profile_schemas.py"
+  ]
+ },
+ {
+  "id": "open-policy-agent",
+  "name": "Open Policy Agent",
+  "category": "AI & privacy",
+  "url": "https://github.com/open-policy-agent/opa",
+  "summary": "Decide which resources a service can read.",
+  "task": "Write a small Rego policy for an assistant that can read published help articles only. Supply a table of inputs and expected decisions for drafts, public pages and missing labels.",
+  "shows": "Four access rules tested, and a draft article refused.",
+  "next": "Add your own case to articles_test.rego and run it again.",
+  "runsOnPhone": true,
+  "storageMb": 60,
+  "files": [
+   "articles.rego",
+   "articles_test.rego"
+  ]
+ },
+ {
+  "id": "cedar",
+  "name": "Cedar",
+  "category": "AI & privacy",
+  "url": "https://github.com/cedar-policy/cedar",
+  "summary": "Define permissions for users, agents and resources.",
+  "task": "Model a documents app where an assistant can summarize shared notes but only a human editor can publish. Give the schema, example policies and a decision table.",
+  "shows": "A table of who may summarize and who may publish.",
+  "next": "Rename the roles and documents in docs.cedar to fit your app.",
+  "runsOnPhone": true,
+  "storageMb": 110,
+  "files": [
+   "decisions.py",
+   "docs.cedar",
+   "docs.cedarschema"
+  ]
+ },
+ {
+  "id": "google-differential-privacy",
+  "name": "Google Differential Privacy",
+  "category": "AI & privacy",
+  "url": "https://github.com/google/differential-privacy",
+  "summary": "Add privacy protection to aggregate statistics.",
+  "task": "Plan a private daily histogram of feature use. Identify the privacy unit, bound each contribution and list the decisions a privacy reviewer needs to make before choosing a budget.",
+  "shows": "Usage counts with protective noise from 500 made-up users.",
+  "next": "Agree on epsilon with someone responsible for privacy before using real data.",
+  "runsOnPhone": true,
+  "storageMb": 290,
+  "files": [
+   "daily_histogram.py"
+  ]
+ },
+ {
+  "id": "pysyft",
+  "name": "PySyft",
+  "category": "AI & privacy",
+  "url": "https://github.com/OpenMined/PySyft",
+  "summary": "Let researchers work with data under owner review.",
+  "task": "Map a request for an aggregate statistic from a researcher to a data owner. Start with mock data and include approval, output review and retention checkpoints.",
+  "shows": "A researcher gets an approved average and never sees the real data.",
+  "next": "Use CHECKPOINTS.md to agree on the rules with the data owner.",
+  "runsOnPhone": true,
+  "storageMb": 420,
+  "files": [
+   "CHECKPOINTS.md",
+   "analysis.py",
+   "review_flow.py"
+  ]
+ },
+ {
+  "id": "tensorflow-privacy",
+  "name": "TensorFlow Privacy",
+  "category": "AI & privacy",
+  "url": "https://github.com/tensorflow/privacy",
+  "summary": "Account for privacy during model training.",
+  "task": "Outline a tiny training demo using synthetic data, per-example clipping and a privacy accountant. Label which inputs are needed to report privacy loss and avoid guessing any results.",
+  "shows": "A tiny model trained privately and a report of the privacy loss.",
+  "next": "Change NOISE in tiny_training.py and watch how the privacy loss changes.",
+  "runsOnPhone": true,
+  "storageMb": 1600,
+  "files": [
+   "tiny_training.py"
+  ]
+ },
+ {
+  "id": "opendp",
+  "name": "OpenDP",
+  "category": "AI & privacy",
+  "url": "https://github.com/opendp/opendp",
+  "summary": "Build private queries over sensitive datasets.",
+  "task": "Sketch a bounded mean query on fictional survey scores. State the bounds, neighboring dataset definition and budget accounting in plain English.",
+  "shows": "A private average of made-up survey scores and the budget it used.",
+  "next": "Set the real lowest and highest score in BOUNDS.",
+  "runsOnPhone": true,
+  "storageMb": 230,
+  "files": [
+   "survey_mean.py"
+  ]
+ },
+ {
+  "id": "gitleaks",
+  "name": "Gitleaks",
+  "category": "Secrets",
+  "url": "https://github.com/gitleaks/gitleaks",
+  "summary": "Stop API keys from ending up in Git.",
+  "task": "Draft a pre-commit policy for my team that blocks potential secrets without printing their values. Show a redacted example alert, a review process for false positives and a rotation checklist.",
+  "shows": "A commit with a made-up key is blocked and the key stays hidden.",
+  "next": "Copy the pre-commit file into .git/hooks of your project.",
+  "runsOnPhone": true,
+  "storageMb": 60,
+  "files": [
+   "POLICY.md",
+   "pre-commit"
+  ]
+ },
+ {
+  "id": "detect-secrets",
+  "name": "detect-secrets",
+  "category": "Secrets",
+  "url": "https://github.com/Yelp/detect-secrets",
+  "summary": "Review new secret warnings against a baseline.",
+  "task": "Write a baseline review workflow for an existing repository. Separate initial triage from new commit checks, assign an owner and explain how to handle a confirmed exposure without copying the secret.",
+  "shows": "An old finding is remembered, a new one is stopped.",
+  "next": "Follow WORKFLOW.md in your own repository.",
+  "runsOnPhone": true,
+  "storageMb": 150,
+  "files": [
+   "WORKFLOW.md"
+  ]
+ },
+ {
+  "id": "sops",
+  "name": "SOPS",
+  "category": "Secrets",
+  "url": "https://github.com/getsops/sops",
+  "summary": "Keep sensitive configuration encrypted in Git.",
+  "task": "Propose a folder layout and a sample creation rule that uses separate recipients for staging and production. Use placeholder key IDs and include a rotation plan.",
+  "shows": "Two encrypted settings files. The staging key cannot open production.",
+  "next": "Rename sops.yaml.example to .sops.yaml and add your own public keys.",
+  "runsOnPhone": true,
+  "storageMb": 70,
+  "files": [
+   "sops.yaml.example"
+  ]
+ },
+ {
+  "id": "age",
+  "name": "age",
+  "category": "Secrets",
+  "url": "https://github.com/FiloSottile/age",
+  "summary": "Encrypt a file for specific recipients.",
+  "task": "Plan a team handoff for an encrypted export. Cover recipient verification, a dummy-file rehearsal and what to do when a recipient leaves.",
+  "shows": "A file that two people can open and a third cannot.",
+  "next": "Create your key with: age-keygen -o my.key",
+  "runsOnPhone": true,
+  "storageMb": 20,
+  "files": [
+   "HANDOFF.md"
+  ]
+ },
+ {
+  "id": "openbao",
+  "name": "OpenBao",
+  "category": "Secrets",
+  "url": "https://github.com/openbao/openbao",
+  "summary": "Give services short-lived access to secrets.",
+  "task": "Design a read-only secret policy for a single background job. Show a fictional path, a short lease lifecycle and how to handle renewal failure without logging values.",
+  "shows": "A job gets a pass that works for 3 seconds and opens one secret only.",
+  "next": "Change the path in report-job.hcl to your own secret.",
+  "runsOnPhone": true,
+  "storageMb": 160,
+  "files": [
+   "report-job.hcl"
+  ]
+ },
+ {
+  "id": "sealed-secrets",
+  "name": "Sealed Secrets",
+  "category": "Secrets",
+  "url": "https://github.com/bitnami/sealed-secrets",
+  "summary": "Store encrypted Kubernetes secrets in a repository.",
+  "task": "Outline a namespace-scoped workflow for an example app. Show which files belong in Git, which must stay private and how to prepare for controller key recovery.",
+  "shows": "A secret sealed so that it is safe in Git, then opened with the private key.",
+  "next": "Fetch your cluster's certificate and seal a real secret with it.",
+  "runsOnPhone": true,
+  "storageMb": 60,
+  "files": [
+   "WORKFLOW.md",
+   "secret.example.yaml"
+  ]
+ },
+ {
+  "id": "external-secrets",
+  "name": "External Secrets",
+  "category": "Secrets",
+  "url": "https://github.com/external-secrets/external-secrets",
+  "summary": "Sync secrets from a store into Kubernetes.",
+  "task": "Draft a sample ExternalSecret that maps one fictional key into one namespace. Include refresh behavior, least-privilege access and a stale-secret alert.",
+  "shows": "A ready configuration checked against the official format.",
+  "next": "Replace the store name and key, then apply it to your Kubernetes cluster.",
+  "runsOnPhone": false,
+  "storageMb": 10,
+  "files": [
+   "external-secret.yaml"
+  ]
+ },
+ {
+  "id": "cert-manager",
+  "name": "cert-manager",
+  "category": "Secrets",
+  "url": "https://github.com/cert-manager/cert-manager",
+  "summary": "Automate certificate renewal in Kubernetes.",
+  "task": "Draft a Certificate resource for a fictional staging service. Identify the issuer reference, renewal window and alerts a team should watch.",
+  "shows": "A certificate request checked against the official format.",
+  "next": "Change the domain and issuer name, then apply it to your cluster.",
+  "runsOnPhone": false,
+  "storageMb": 10,
+  "files": [
+   "certificate.yaml"
+  ]
+ },
+ {
+  "id": "step-ca",
+  "name": "step-ca",
+  "category": "Secrets",
+  "url": "https://github.com/smallstep/certificates",
+  "summary": "Issue certificates for internal services.",
+  "task": "Design a private CA hierarchy for development services. Explain offline root storage, intermediate rotation and how a new service earns a short-lived identity.",
+  "shows": "A private certificate authority gives a service a 10 minute certificate.",
+  "next": "Read PLAN.md and decide where the root key will be kept.",
+  "runsOnPhone": true,
+  "storageMb": 90,
+  "files": [
+   "PLAN.md"
+  ]
+ },
+ {
+  "id": "boulder",
+  "name": "Boulder",
+  "category": "Secrets",
+  "url": "https://github.com/letsencrypt/boulder",
+  "summary": "Model how a certificate authority processes requests.",
+  "task": "Draw an ACME issuance sequence for an internal training guide. Distinguish the account, order, authorization and certificate, and mark the records to retain for audit.",
+  "shows": "Each step of a certificate order on a small test server from Let's Encrypt.",
+  "next": "Read SEQUENCE.md next to the output and match the steps.",
+  "runsOnPhone": true,
+  "storageMb": 50,
+  "files": [
+   "SEQUENCE.md",
+   "pebble.json"
+  ]
+ },
+ {
+  "id": "caddy",
+  "name": "Caddy",
+  "category": "Secrets",
+  "url": "https://github.com/caddyserver/caddy",
+  "summary": "Manage HTTPS for web apps.",
+  "task": "Draft a Caddyfile for a fictional app served behind a local proxy. Identify persistent certificate storage and describe a staging-only rollout and rollback.",
+  "shows": "A small app served over HTTPS with a certificate that was really checked.",
+  "next": "Put your own address and port into Caddyfile.",
+  "runsOnPhone": true,
+  "storageMb": 50,
+  "files": [
+   "Caddyfile"
+  ]
+ },
+ {
+  "id": "lego",
+  "name": "lego",
+  "category": "Secrets",
+  "url": "https://github.com/go-acme/lego",
+  "summary": "Request and renew TLS certificates with ACME.",
+  "task": "Design a renewal job with placeholder account details, a staging issuer, a safe reload condition and notification when renewal fails.",
+  "shows": "A practice certificate, then an alert when the issuer is down.",
+  "next": "Set your domain and e-mail in renew.sh and keep the staging address first.",
+  "runsOnPhone": true,
+  "storageMb": 50,
+  "files": [
+   "pebble.json",
+   "renew.sh"
+  ]
+ },
+ {
+  "id": "trust-manager",
+  "name": "trust-manager",
+  "category": "Secrets",
+  "url": "https://github.com/cert-manager/trust-manager",
+  "summary": "Distribute trusted CA bundles across namespaces.",
+  "task": "Propose a phased CA rotation using an overlap period for the old and new roots. Show a sample bundle selector and an exit criterion for removing the old root.",
+  "shows": "A bundle with the old and the new root certificate, format checked.",
+  "next": "Fill in the names of your two root certificates.",
+  "runsOnPhone": false,
+  "storageMb": 10,
+  "files": [
+   "bundle.yaml"
+  ]
+ },
+ {
+  "id": "spire",
+  "name": "SPIRE",
+  "category": "Secrets",
+  "url": "https://github.com/spiffe/spire",
+  "summary": "Give workloads verifiable service identities.",
+  "task": "Define a SPIFFE identity naming plan for a frontend and a worker. Explain the workload selectors, trust domain and certificate renewal behavior.",
+  "shows": "A program proves who it is and receives its identity.",
+  "next": "Choose names for your services with the pattern in NAMES.md.",
+  "runsOnPhone": true,
+  "storageMb": 230,
+  "files": [
+   "NAMES.md",
+   "agent.conf",
+   "server.conf"
+  ]
+ },
+ {
+  "id": "secrets-store-csi-driver",
+  "name": "Secrets Store CSI Driver",
+  "category": "Secrets",
+  "url": "https://github.com/kubernetes-sigs/secrets-store-csi-driver",
+  "summary": "Mount external secrets as files in a pod.",
+  "task": "Draft a read-only volume example for one fictional credential and list provider-specific fields to fill in. Include a plan for reloading the file on rotation.",
+  "shows": "A read-only secret volume checked against the official format.",
+  "next": "Pick your provider and fill in its parameters in volume.yaml.",
+  "runsOnPhone": false,
+  "storageMb": 10,
+  "files": [
+   "volume.yaml"
+  ]
+ },
+ {
+  "id": "vaultwarden",
+  "name": "Vaultwarden",
+  "category": "Secrets",
+  "url": "https://github.com/dani-garcia/vaultwarden",
+  "summary": "Host a community password vault for a small team.",
+  "task": "Make a maintenance plan for a small self-hosted vault. Cover registration policy, transport security, storage backups and a restore rehearsal using fake entries.",
+  "shows": "A fake vault is backed up, lost and restored.",
+  "next": "Start compose.yaml on a computer with Docker, then schedule backup.sh.",
+  "runsOnPhone": false,
+  "storageMb": 3,
+  "files": [
+   "backup.sh",
+   "compose.yaml"
+  ]
+ },
+ {
+  "id": "keycloak",
+  "name": "Keycloak",
+  "category": "Access",
+  "url": "https://github.com/keycloak/keycloak",
+  "summary": "Give several apps one sign-in.",
+  "task": "Plan a shared sign-in realm for two fictional web apps. Separate clients, restrict redirects, map reader and editor roles and document logout behavior.",
+  "shows": "A private login server that accepts the right address and refuses a wrong one.",
+  "next": "Replace the example.com addresses in realm.json with your apps.",
+  "runsOnPhone": true,
+  "storageMb": 180,
+  "files": [
+   "realm.json"
+  ]
+ },
+ {
+  "id": "authelia",
+  "name": "Authelia",
+  "category": "Access",
+  "url": "https://github.com/authelia/authelia",
+  "summary": "Require a second factor for private admin pages.",
+  "task": "Sketch access rules for a public help site and an internal dashboard that needs two factors. Give a route-by-route decision table with default deny.",
+  "shows": "Who gets in without login, who needs two factors and who is refused.",
+  "next": "Change the domains under access_control in configuration.yml.",
+  "runsOnPhone": true,
+  "storageMb": 60,
+  "files": [
+   "configuration.yml"
+  ]
+ },
+ {
+  "id": "zitadel",
+  "name": "ZITADEL",
+  "category": "Access",
+  "url": "https://github.com/zitadel/zitadel",
+  "summary": "Separate teams in a multi-tenant app.",
+  "task": "Design two fictional organizations with independent admins and a shared application. Show how role assignments stay scoped to one organization.",
+  "shows": "Two organizations. The admin of one cannot touch the other.",
+  "next": "Fill in your own people and roles in PLAN.md.",
+  "runsOnPhone": true,
+  "storageMb": 170,
+  "files": [
+   "PLAN.md"
+  ]
+ },
+ {
+  "id": "oauth2-proxy",
+  "name": "OAuth2 Proxy",
+  "category": "Access",
+  "url": "https://github.com/oauth2-proxy/oauth2-proxy",
+  "summary": "Add a sign-in layer to an internal dashboard.",
+  "task": "Draft a proxy configuration outline for an internal read-only dashboard. Specify the identity provider, allowed group, cookie settings and trusted upstream boundary.",
+  "shows": "The settings are checked and a visitor without login is stopped.",
+  "next": "Add your login provider's address and client ID to oauth2-proxy.cfg.",
+  "runsOnPhone": true,
+  "storageMb": 40,
+  "files": [
+   "oauth2-proxy.cfg"
+  ]
+ },
+ {
+  "id": "dex",
+  "name": "Dex",
+  "category": "Access",
+  "url": "https://github.com/dexidp/dex",
+  "summary": "Connect identity providers through OpenID Connect.",
+  "task": "Draw a sign-in sequence for a company directory and a single internal app. Map group claims and document what happens when the connector is unavailable.",
+  "shows": "A practice person signs in and their groups arrive in the token.",
+  "next": "Replace the practice directory in config.yaml with your company's.",
+  "runsOnPhone": true,
+  "storageMb": 70,
+  "files": [
+   "SEQUENCE.md",
+   "config.yaml"
+  ]
+ },
+ {
+  "id": "ory-kratos",
+  "name": "Ory Kratos",
+  "category": "Access",
+  "url": "https://github.com/ory/kratos",
+  "summary": "Manage registration, login and account recovery.",
+  "task": "Map a self-service registration and recovery flow. Include verification, session invalidation and user messages that preserve account privacy.",
+  "shows": "A made-up person registers. Recovery never reveals who has an account.",
+  "next": "Add the fields you need to person.schema.json.",
+  "runsOnPhone": true,
+  "storageMb": 50,
+  "files": [
+   "kratos.yml",
+   "person.schema.json"
+  ]
+ },
+ {
+  "id": "ory-hydra",
+  "name": "Ory Hydra",
+  "category": "Access",
+  "url": "https://github.com/ory/hydra",
+  "summary": "Manage authorization and user consent.",
+  "task": "Sketch an authorization code flow with PKCE for a public client that only reads calendars. List requested scopes and write the consent screen text.",
+  "shows": "A calendar app asks for access. Without extra protection it is refused.",
+  "next": "Adapt the text in CONSENT.md for your app.",
+  "runsOnPhone": true,
+  "storageMb": 40,
+  "files": [
+   "CONSENT.md"
+  ]
+ },
+ {
+  "id": "openfga",
+  "name": "OpenFGA",
+  "category": "Access",
+  "url": "https://github.com/openfga/openfga",
+  "summary": "Control who can view and edit shared files.",
+  "task": "Draft a relationship model for a team folder with inherited read access and explicit editing rights. Include example tuples and expected permission checks.",
+  "shows": "Who may view and who may edit a shared file.",
+  "next": "Add a person to folder.fga.yaml and guess the result before you run it.",
+  "runsOnPhone": true,
+  "storageMb": 30,
+  "files": [
+   "folder.fga.yaml"
+  ]
+ },
+ {
+  "id": "spicedb",
+  "name": "SpiceDB",
+  "category": "Access",
+  "url": "https://github.com/authzed/spicedb",
+  "summary": "Model permissions that depend on team membership.",
+  "task": "Write a schema for workspaces, teams and projects. Provide a small table of access decisions before and after a member leaves a team.",
+  "shows": "Ben loses access the moment he leaves the team.",
+  "next": "Rename the teams and projects in before.yaml.",
+  "runsOnPhone": true,
+  "storageMb": 70,
+  "files": [
+   "after-ben-left.yaml",
+   "before.yaml"
+  ]
+ },
+ {
+  "id": "pomerium",
+  "name": "Pomerium",
+  "category": "Access",
+  "url": "https://github.com/pomerium/pomerium",
+  "summary": "Restrict access to apps by identity and context.",
+  "task": "Draft a policy for an internal wiki that only the engineering group can open. Explain which verified identity claims are required and how to stage a change.",
+  "shows": "A wiki rule accepted by Pomerium and a typo refused.",
+  "next": "Set your login provider and group in config.yaml.",
+  "runsOnPhone": false,
+  "storageMb": 220,
+  "files": [
+   "config.yaml"
+  ]
+ },
+ {
+  "id": "bitwarden",
+  "name": "Bitwarden",
+  "category": "Access",
+  "url": "https://github.com/bitwarden/clients",
+  "summary": "Manage passwords across devices.",
+  "task": "Create an onboarding guide for the browser and desktop clients. Explain vault locking, recovery planning and how to avoid putting work credentials in a personal vault.",
+  "shows": "A strong passphrase made on this phone.",
+  "next": "Follow ONBOARDING.md, it takes about 10 minutes.",
+  "runsOnPhone": true,
+  "storageMb": 220,
+  "files": [
+   "ONBOARDING.md"
+  ]
+ },
+ {
+  "id": "keepassxc",
+  "name": "KeePassXC",
+  "category": "Access",
+  "url": "https://github.com/keepassxreboot/keepassxc",
+  "summary": "Keep passwords in a local encrypted database.",
+  "task": "Plan a local vault structure with separate groups for personal and team accounts. Include auto-lock, a backup schedule and a dummy recovery exercise.",
+  "shows": "A new vault with a password, lost and opened again from a backup.",
+  "next": "Create your own vault: keepassxc-cli db-create -p my.kdbx",
+  "runsOnPhone": true,
+  "storageMb": 30,
+  "files": [
+   "PLAN.md"
+  ]
+ },
+ {
+  "id": "privacyidea",
+  "name": "privacyIDEA",
+  "category": "Access",
+  "url": "https://github.com/privacyidea/privacyidea",
+  "summary": "Manage multi-factor authentication tokens.",
+  "task": "Write an MFA enrollment and lost-device runbook. Assign responsibility for identity checks, old token revocation and secure replacement.",
+  "shows": "A one-time code works, a lost phone is blocked and a new one takes over.",
+  "next": "Put names next to each step in RUNBOOK.md.",
+  "runsOnPhone": true,
+  "storageMb": 400,
+  "files": [
+   "RUNBOOK.md",
+   "mfa_demo.py"
+  ]
+ },
+ {
+  "id": "passwordless-id-webauthn",
+  "name": "Passwordless.ID WebAuthn",
+  "category": "Access",
+  "url": "https://github.com/passwordless-id/webauthn",
+  "summary": "Add passkey registration to a browser app.",
+  "task": "Diagram passkey registration for a fictional site. Separate browser and server responsibilities, challenge expiry and credential storage. Use no real account data.",
+  "shows": "The server checks for passkeys: a request works once and expires.",
+  "next": "Open register.html from your own web server.",
+  "runsOnPhone": true,
+  "storageMb": 120,
+  "files": [
+   "FLOW.md",
+   "register.html",
+   "server.mjs",
+   "test.mjs"
+  ]
+ },
+ {
+  "id": "simplewebauthn",
+  "name": "SimpleWebAuthn",
+  "category": "Access",
+  "url": "https://github.com/MasterKale/SimpleWebAuthn",
+  "summary": "Verify passkey sign-ins in TypeScript.",
+  "task": "Draft a TypeScript sign-in skeleton with single-use challenges, expected origin checks and a clear cancellation path. Include a test using mock credentials.",
+  "shows": "A passkey signs in. A copied answer and a look-alike site are refused.",
+  "next": "Set your domain in sign-in.ts.",
+  "runsOnPhone": true,
+  "storageMb": 130,
+  "files": [
+   "sign-in.ts",
+   "test.ts"
+  ]
+ },
+ {
+  "id": "cosign",
+  "name": "Cosign",
+  "category": "Supply chain",
+  "url": "https://github.com/sigstore/cosign",
+  "summary": "Verify who signed a container image.",
+  "task": "Design a release gate for a fictional container that checks the image digest, expected issuer and signing identity. Show when the gate should pause a release.",
+  "shows": "A signed file is accepted and a changed one is refused.",
+  "next": "Set your repository in release-gate.sh.",
+  "runsOnPhone": true,
+  "storageMb": 80,
+  "files": [
+   "release-gate.sh"
+  ]
+ },
+ {
+  "id": "rekor",
+  "name": "Rekor",
+  "category": "Supply chain",
+  "url": "https://github.com/sigstore/rekor",
+  "summary": "Keep a transparent record of software signatures.",
+  "task": "Write a release audit checklist for matching a signed artifact to its log entry. List evidence to retain and the review step when a record is missing.",
+  "shows": "One real entry from the public signature log.",
+  "next": "Use CHECKLIST.md for your next release.",
+  "runsOnPhone": true,
+  "storageMb": 50,
+  "files": [
+   "CHECKLIST.md"
+  ]
+ },
+ {
+  "id": "fulcio",
+  "name": "Fulcio",
+  "category": "Supply chain",
+  "url": "https://github.com/sigstore/fulcio",
+  "summary": "Link short-lived signing certificates to identities.",
+  "task": "Illustrate keyless signing for a release team. Label the identity provider, certificate issuer and verifier, and distinguish signing time from verification time.",
+  "shows": "Who issues Sigstore's certificates and which logins it accepts.",
+  "next": "Read KEYLESS.md to see how the parts fit together.",
+  "runsOnPhone": true,
+  "storageMb": 4,
+  "files": [
+   "KEYLESS.md"
+  ]
+ },
+ {
+  "id": "gitsign",
+  "name": "Gitsign",
+  "category": "Supply chain",
+  "url": "https://github.com/sigstore/gitsign",
+  "summary": "Sign Git commits with a short-lived identity.",
+  "task": "Write an onboarding checklist for signed commits on a team project. Explain identity selection, local verification and what maintainers should do with an unsigned contribution.",
+  "shows": "Signing turned on for one repository, an unsigned commit is caught.",
+  "next": "Run setup.sh in your repository, the first commit opens a browser login.",
+  "runsOnPhone": true,
+  "storageMb": 110,
+  "files": [
+   "ONBOARDING.md",
+   "setup.sh"
+  ]
+ },
+ {
+  "id": "in-toto",
+  "name": "in-toto",
+  "category": "Supply chain",
+  "url": "https://github.com/in-toto/in-toto",
+  "summary": "Track how software moves from source to release.",
+  "task": "Draft a layout for build, test and package steps. Name each responsible role and describe the materials, products and attestations for every handoff.",
+  "shows": "Build, test and package signed step by step. A swapped file is caught.",
+  "next": "Replace the three commands in supply_chain.py with yours.",
+  "runsOnPhone": true,
+  "storageMb": 120,
+  "files": [
+   "supply_chain.py"
+  ]
+ },
+ {
+  "id": "syft",
+  "name": "Syft",
+  "category": "Supply chain",
+  "url": "https://github.com/anchore/syft",
+  "summary": "List the packages inside a container image.",
+  "task": "Draft a release checklist that generates a software bill of materials for a local build. Show how to name it by digest and compare it with the previous release.",
+  "shows": "Two package lists and what changed between them.",
+  "next": "Scan your own folder: syft scan dir:/path/to/project",
+  "runsOnPhone": true,
+  "storageMb": 80,
+  "files": [
+   "compare.sh"
+  ]
+ },
+ {
+  "id": "cyclonedx-go",
+  "name": "CycloneDX Go",
+  "category": "Supply chain",
+  "url": "https://github.com/CycloneDX/cyclonedx-gomod",
+  "summary": "Document dependencies for a Go build.",
+  "task": "Plan a Go module inventory for a multi-module project. Explain how to represent replaced modules, build tags and the release version in the resulting SBOM.",
+  "shows": "The packages really compiled into a small Go program.",
+  "next": "Run cyclonedx-gomod app in your own Go project.",
+  "runsOnPhone": true,
+  "storageMb": 70,
+  "files": [
+   "NOTES.md"
+  ]
+ },
+ {
+  "id": "cyclonedx-python",
+  "name": "CycloneDX Python",
+  "category": "Supply chain",
+  "url": "https://github.com/CycloneDX/cyclonedx-python",
+  "summary": "Document packages in a Python environment.",
+  "task": "Design an SBOM process for a locked Python environment. Distinguish runtime from development packages and show a small example of the expected output.",
+  "shows": "Separate lists for the app and for development tools.",
+  "next": "Replace requirements.txt with yours.",
+  "runsOnPhone": true,
+  "storageMb": 130,
+  "files": [
+   "requirements-dev.txt",
+   "requirements.txt"
+  ]
+ },
+ {
+  "id": "cyclonedx-npm",
+  "name": "CycloneDX npm",
+  "category": "Supply chain",
+  "url": "https://github.com/CycloneDX/cyclonedx-node-npm",
+  "summary": "Document dependencies in an npm project.",
+  "task": "Draft a CI step that records a production npm dependency inventory from a reproducible build. Include lockfile handling and how to archive the SBOM.",
+  "shows": "A list of production packages only.",
+  "next": "Copy sbom.yml into .github/workflows of your project.",
+  "runsOnPhone": true,
+  "storageMb": 130,
+  "files": [
+   "sbom.yml"
+  ]
+ },
+ {
+  "id": "spdx-tools",
+  "name": "SPDX Tools",
+  "category": "Supply chain",
+  "url": "https://github.com/spdx/tools-python",
+  "summary": "Validate software inventory documents.",
+  "task": "Sketch a Python validation step for an SPDX file. Show a fictional missing-field error, a clear report and a policy for accepting corrected documents.",
+  "shows": "A correct file is accepted, one with a missing field is refused.",
+  "next": "Check a file you received: python check_spdx.py file.spdx.json",
+  "runsOnPhone": true,
+  "storageMb": 110,
+  "files": [
+   "check_spdx.py",
+   "good.spdx.json"
+  ]
+ },
+ {
+  "id": "renovate",
+  "name": "Renovate",
+  "category": "Supply chain",
+  "url": "https://github.com/renovatebot/renovate",
+  "summary": "Group dependency updates into reviewable changes.",
+  "task": "Draft a Renovate configuration that groups small development updates, keeps major versions separate and requires human review. Explain the weekly schedule.",
+  "shows": "An update plan checked by Renovate itself.",
+  "next": "Put renovate.json into your repository and install the Renovate app on GitHub.",
+  "runsOnPhone": true,
+  "storageMb": 490,
+  "files": [
+   "renovate.json"
+  ]
+ },
+ {
+  "id": "dependabot-core",
+  "name": "Dependabot Core",
+  "category": "Supply chain",
+  "url": "https://github.com/dependabot/dependabot-core",
+  "summary": "Automate dependency update proposals.",
+  "task": "Propose a Dependabot schedule for npm and GitHub Actions. Limit concurrent pull requests and require passing tests before a maintainer can merge.",
+  "shows": "An update schedule checked, and a typo found.",
+  "next": "Save dependabot.yml as .github/dependabot.yml.",
+  "runsOnPhone": true,
+  "storageMb": 110,
+  "files": [
+   "dependabot.yml"
+  ]
+ },
+ {
+  "id": "actionlint",
+  "name": "actionlint",
+  "category": "Supply chain",
+  "url": "https://github.com/rhysd/actionlint",
+  "summary": "Catch mistakes in GitHub Actions workflows.",
+  "task": "Draft a lightweight workflow lint check for pull requests. Explain how to surface a line-specific error and give a fictional typo with its correction.",
+  "shows": "A typo in a workflow found with its line number.",
+  "next": "Run actionlint inside your own repository.",
+  "runsOnPhone": true,
+  "storageMb": 6,
+  "files": [
+   "lint.yml"
+  ]
+ },
+ {
+  "id": "zizmor",
+  "name": "zizmor",
+  "category": "Supply chain",
+  "url": "https://github.com/zizmorcore/zizmor",
+  "summary": "Review the safety of GitHub Actions settings.",
+  "task": "Write a team policy for workflow permissions and action pinning. Describe how to review a redacted lint report and track approved exceptions with expiry dates.",
+  "shows": "A risky workflow and its fixed version side by side.",
+  "next": "Check yours: zizmor --offline .github/workflows",
+  "runsOnPhone": true,
+  "storageMb": 130,
+  "files": [
+   "POLICY.md",
+   "fixed.yml",
+   "risky.yml"
+  ]
+ },
+ {
+  "id": "oss-review-toolkit",
+  "name": "OSS Review Toolkit",
+  "category": "Supply chain",
+  "url": "https://github.com/oss-review-toolkit/ort",
+  "summary": "Review third-party software licenses.",
+  "task": "Draft a license review workflow for a new dependency. Include a package inventory, evidence collection, a review queue for unknown terms and a release checklist.",
+  "shows": "The packages of a small project with their licenses.",
+  "next": "Follow REVIEW.md for the next package you add.",
+  "runsOnPhone": true,
+  "storageMb": 310,
+  "files": [
+   "REVIEW.md"
+  ]
+ },
+ {
+  "id": "restic",
+  "name": "restic",
+  "category": "Recovery",
+  "url": "https://github.com/restic/restic",
+  "summary": "Make encrypted snapshots of important files.",
+  "task": "Plan encrypted daily backups for a small app. Separate repository access from password recovery and include a safe restore drill into an empty directory.",
+  "shows": "An encrypted backup, restored and compared.",
+  "next": "Choose a real folder and run backup.sh on it.",
+  "runsOnPhone": true,
+  "storageMb": 40,
+  "files": [
+   "backup.sh"
+  ]
+ },
+ {
+  "id": "borgbackup",
+  "name": "BorgBackup",
+  "category": "Recovery",
+  "url": "https://github.com/borgbackup/borg",
+  "summary": "Save space with deduplicated backups.",
+  "task": "Design a retention plan for a photo archive with frequent duplicates. Explain archive naming, space monitoring and a sample restore verification.",
+  "shows": "Four identical photos take the space of one.",
+  "next": "Point photos.sh at your photo folder.",
+  "runsOnPhone": true,
+  "storageMb": 4,
+  "files": [
+   "photos.sh"
+  ]
+ },
+ {
+  "id": "kopia",
+  "name": "Kopia",
+  "category": "Recovery",
+  "url": "https://github.com/kopia/kopia",
+  "summary": "Set snapshot policies for different folders.",
+  "task": "Draft separate backup policies for documents and temporary build files. Include exclusions, retention, integrity checks and a plain-language rationale.",
+  "shows": "Different rules for documents and for build files.",
+  "next": "Run policies.sh with your own two folders.",
+  "runsOnPhone": true,
+  "storageMb": 50,
+  "files": [
+   "policies.sh"
+  ]
+ },
+ {
+  "id": "backrest",
+  "name": "Backrest",
+  "category": "Recovery",
+  "url": "https://github.com/garethgeorge/backrest",
+  "summary": "Manage restic jobs through a web interface.",
+  "task": "Map two backup jobs to schedules and notifications. Define a dashboard review routine that distinguishes successful snapshots from successful test restores.",
+  "shows": "The backup web page starts on this phone.",
+  "next": "Start backrest and create your first plan in the browser.",
+  "runsOnPhone": true,
+  "storageMb": 60,
+  "files": [
+   "ROUTINE.md"
+  ]
+ },
+ {
+  "id": "velero",
+  "name": "Velero",
+  "category": "Recovery",
+  "url": "https://github.com/velero-io/velero",
+  "summary": "Back up Kubernetes apps and persistent data.",
+  "task": "Write a recovery plan for a fictional namespace. Separate cluster objects from volume data and rehearse a restore into an isolated test namespace.",
+  "shows": "A daily backup plan and a safe test restore, format checked.",
+  "next": "Change the namespace and apply schedule.yaml to your cluster.",
+  "runsOnPhone": true,
+  "storageMb": 140,
+  "files": [
+   "PLAN.md",
+   "restore.yaml"
+  ]
+ },
+ {
+  "id": "k8up",
+  "name": "K8up",
+  "category": "Recovery",
+  "url": "https://github.com/k8up-io/k8up",
+  "summary": "Schedule backups for Kubernetes workloads.",
+  "task": "Draft a backup schedule for one namespace. Include application consistency, storage credentials as references only and a response to a missed run.",
+  "shows": "A backup schedule checked against the official format.",
+  "next": "Fill in your storage address and secret names.",
+  "runsOnPhone": false,
+  "storageMb": 10,
+  "files": [
+   "schedule.yaml"
+  ]
+ },
+ {
+  "id": "pgbackrest",
+  "name": "pgBackRest",
+  "category": "Recovery",
+  "url": "https://github.com/pgbackrest/pgbackrest",
+  "summary": "Plan full and incremental PostgreSQL backups.",
+  "task": "Design a PostgreSQL backup rotation around a stated recovery objective. List the required WAL coverage and a rehearsal on an isolated database.",
+  "shows": "A practice database is deleted and comes back complete.",
+  "next": "Read ROTATION.md and set your own goal.",
+  "runsOnPhone": true,
+  "storageMb": 2,
+  "files": [
+   "ROTATION.md"
+  ]
+ },
+ {
+  "id": "wal-g",
+  "name": "WAL-G",
+  "category": "Recovery",
+  "url": "https://github.com/wal-g/wal-g",
+  "summary": "Archive database changes for point-in-time recovery.",
+  "task": "Draw a recovery timeline with one base backup and archived logs. Show how a team should document its restore target and handle any missing log segment.",
+  "shows": "A practice database goes back to one second before a mistake.",
+  "next": "Read TIMELINE.md before you need it.",
+  "runsOnPhone": true,
+  "storageMb": 50,
+  "files": [
+   "TIMELINE.md"
+  ]
+ },
+ {
+  "id": "barman",
+  "name": "Barman",
+  "category": "Recovery",
+  "url": "https://github.com/EnterpriseDB/barman",
+  "summary": "Manage backups for multiple PostgreSQL servers.",
+  "task": "Create a daily backup health checklist for two database servers. Include backup age, WAL continuity, storage headroom and the last recovery test.",
+  "shows": "A practice database is backed up, checked and restored.",
+  "next": "Print CHECKLIST.md for the morning check.",
+  "runsOnPhone": true,
+  "storageMb": 1,
+  "files": [
+   "CHECKLIST.md"
+  ]
+ },
+ {
+  "id": "litestream",
+  "name": "Litestream",
+  "category": "Recovery",
+  "url": "https://github.com/benbjohnson/litestream",
+  "summary": "Replicate a SQLite database to backup storage.",
+  "task": "Design a replica plan for a small SQLite app. Explain how to track lag and rehearse a restore to a separate file before any cutover.",
+  "shows": "A small database is copied live and restored.",
+  "next": "Set your database file in litestream.yml.",
+  "runsOnPhone": true,
+  "storageMb": 50,
+  "files": [
+   "litestream.yml"
+  ]
+ },
+ {
+  "id": "rsnapshot",
+  "name": "rsnapshot",
+  "category": "Recovery",
+  "url": "https://github.com/rsnapshot/rsnapshot",
+  "summary": "Keep browsable snapshots of a file tree.",
+  "task": "Plan hourly and daily snapshots for a documents folder. Explain hard links, retention and how a user restores one deleted file without overwriting newer files.",
+  "shows": "A deleted file comes back, a newer file stays untouched.",
+  "next": "Change the backup line in rsnapshot.conf to your folder.",
+  "runsOnPhone": true,
+  "storageMb": 2,
+  "files": [
+   "rsnapshot.conf"
+  ]
+ },
+ {
+  "id": "rest-server",
+  "name": "rest-server",
+  "category": "Recovery",
+  "url": "https://github.com/restic/rest-server",
+  "summary": "Host a repository for restic backups.",
+  "task": "Design a backup destination with separate client paths and append-only access. Include how an administrator can manage retention independently of clients.",
+  "shows": "A stolen phone cannot delete its backups or see others.",
+  "next": "Follow SETUP.md on a computer that is always on.",
+  "runsOnPhone": true,
+  "storageMb": 40,
+  "files": [
+   "SETUP.md"
+  ]
+ },
+ {
+  "id": "rclone",
+  "name": "rclone",
+  "category": "Recovery",
+  "url": "https://github.com/rclone/rclone",
+  "summary": "Copy encrypted backups to a second storage provider.",
+  "task": "Draft an off-site copy plan using an encrypted remote. Include dry-run review, integrity verification and a policy that preserves older versions.",
+  "shows": "A preview, an encrypted copy and an old version kept safe.",
+  "next": "Add your cloud with: rclone config",
+  "runsOnPhone": true,
+  "storageMb": 80,
+  "files": [
+   "offsite.sh"
+  ]
+ },
+ {
+  "id": "syncthing",
+  "name": "Syncthing",
+  "category": "Recovery",
+  "url": "https://github.com/syncthing/syncthing",
+  "summary": "Keep selected folders in sync across devices.",
+  "task": "Propose a two-device sync plan with file versioning. Explain how to handle conflicts and why a separate offline backup is still needed.",
+  "shows": "Two devices sync a note and keep its old version.",
+  "next": "Install Syncthing on your computer and pair it with this phone.",
+  "runsOnPhone": true,
+  "storageMb": 20,
+  "files": [
+   "PLAN.md"
+  ]
+ },
+ {
+  "id": "postgres-backup-local",
+  "name": "Postgres Backup Local",
+  "category": "Recovery",
+  "url": "https://github.com/prodrigestivill/docker-postgres-backup-local",
+  "summary": "Schedule database dumps from a Docker container.",
+  "task": "Draft a Docker Compose backup service for a fictional database. Use secret references, a persistent volume, rotation and a test import into a disposable database.",
+  "shows": "A nightly database dump and its test restore.",
+  "next": "Start compose.yaml on a computer with Docker.",
+  "runsOnPhone": false,
+  "storageMb": 1,
+  "files": [
+   "compose.yaml"
+  ]
+ }
+]

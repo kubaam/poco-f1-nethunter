@@ -1,0 +1,5 @@
+actionlint lint.yml && echo "lint.yml: no problems"
+sed 's/runs-on/run-on/' lint.yml > "$HK_WORK/typo.yml"
+say "The same file with a typo: run-on instead of runs-on"
+refuses actionlint -no-color "$HK_WORK/typo.yml"
+head -n 8 "$HK_WORK/refused.log"

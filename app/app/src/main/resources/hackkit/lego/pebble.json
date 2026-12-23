@@ -1,0 +1,12 @@
+{
+  "pebble": {
+    "listenAddress": "127.0.0.1:24100",
+    "managementListenAddress": "127.0.0.1:25100",
+    "certificate": "work/server.crt",
+    "privateKey": "work/server.key",
+    "httpPort": 25102,
+    "tlsPort": 25101,
+    "ocspResponderURL": "",
+    "externalAccountBindingRequired": false
+  }
+}

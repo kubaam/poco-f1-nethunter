@@ -1,0 +1,13 @@
+# Runs on a small home server with Docker. Put an HTTPS proxy in front, browsers require it.
+services:
+  vaultwarden:
+    image: vaultwarden/server:1.38.0
+    restart: unless-stopped
+    environment:
+      DOMAIN: https://vault.example.com
+      SIGNUPS_ALLOWED: "false" # invite people instead
+      SHOW_PASSWORD_HINT: "false"
+    volumes:
+      - ./vw-data:/data
+    ports:
+      - 127.0.0.1:8080:80

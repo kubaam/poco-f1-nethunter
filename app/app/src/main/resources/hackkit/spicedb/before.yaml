@@ -1,0 +1,25 @@
+schema: |-
+  definition user {}
+  definition team {
+    relation member: user
+  }
+  definition workspace {
+    relation admin: user
+  }
+  definition project {
+    relation workspace: workspace
+    relation team: team
+    permission edit = team->member + workspace->admin
+    permission view = edit
+  }
+relationships: |-
+  workspace:acme#admin@user:ana
+  team:web#member@user:ben
+  project:site#workspace@workspace:acme
+  project:site#team@team:web
+assertions:
+  assertTrue:
+    - project:site#edit@user:ana
+    - project:site#edit@user:ben
+  assertFalse:
+    - project:site#view@user:guest

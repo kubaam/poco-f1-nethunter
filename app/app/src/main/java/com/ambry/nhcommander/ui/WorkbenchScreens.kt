@@ -69,6 +69,7 @@ import com.ambry.nhcommander.model.DiscoveredDevice
 import com.ambry.nhcommander.model.ExportFormat
 import com.ambry.nhcommander.model.Finding
 import com.ambry.nhcommander.model.GuidedCheck
+import com.ambry.nhcommander.model.HackKitTool
 import com.ambry.nhcommander.model.NormalizedAsset
 import com.ambry.nhcommander.model.QuickTargetChip
 import com.ambry.nhcommander.model.RfAdapterCapability
@@ -126,6 +127,9 @@ fun WorkbenchApp(viewModel: WorkbenchViewModel) {
         onCurrentExportPayload = viewModel::currentExportPayload,
         onClearLog = viewModel::clearLog,
         onToggleHelp = viewModel::toggleHelpSheet,
+        onSelectKitCategory = viewModel::selectHackKitCategory,
+        onSelectKitTool = viewModel::selectHackKitTool,
+        onRunKit = viewModel::runHackKit,
     )
 }
 
@@ -165,6 +169,9 @@ fun WorkbenchScaffold(
     onCurrentExportPayload: () -> String,
     onClearLog: () -> Unit,
     onToggleHelp: (Boolean) -> Unit,
+    onSelectKitCategory: (String) -> Unit,
+    onSelectKitTool: (String) -> Unit,
+    onRunKit: (List<HackKitTool>) -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
     Scaffold(
@@ -213,7 +220,7 @@ fun WorkbenchScaffold(
                     }
                 },
                 actions = {
-                    if (state.busy) {
+                    if (state.busy || state.hackKit.running) {
                         CircularProgressIndicator(
                             modifier = Modifier.size(18.dp),
                             strokeWidth = 2.dp,
@@ -262,10 +269,12 @@ fun WorkbenchScaffold(
             )
 
             // 5-Step Wizard Progress Bar
-            WizardBar(
-                activeStep = state.wizardStep,
-                onSelectStep = onSetWizardStep,
-            )
+            if (state.activeTab != WorkbenchTab.HACKKIT) {
+                WizardBar(
+                    activeStep = state.wizardStep,
+                    onSelectStep = onSetWizardStep,
+                )
+            }
 
             if (state.busy && state.progressFraction > 0f) {
                 LinearProgressIndicator(
@@ -314,6 +323,14 @@ fun WorkbenchScaffold(
                         onSelectDiscoveredDevice = onSelectDiscoveredDevice,
                         onOpenCustomDialog = { onToggleCustomTargetDialog(true) },
                         onRunCheck = onRunCheck,
+                    )
+                    WorkbenchTab.HACKKIT -> HackKitTab(
+                        kit = state.hackKit,
+                        busy = state.busy || state.hackKit.running,
+                        preview = state.dryRunMode,
+                        onSelectCategory = onSelectKitCategory,
+                        onSelectTool = onSelectKitTool,
+                        onRun = onRunKit,
                     )
                     WorkbenchTab.PIPELINE -> EasyPipelineTab(
                         state = state,
@@ -1510,7 +1527,7 @@ private fun ScopeNoteDialog(
 }
 
 @Composable
-private fun StatusChip(text: String, accent: Color) {
+internal fun StatusChip(text: String, accent: Color) {
     val cs = MaterialTheme.colorScheme
     Box(
         modifier = Modifier

@@ -1,0 +1,15 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Passkey registration</title>
+<!-- Serve over HTTPS or from http://localhost. The server creates the challenge and checks the answer. -->
+<button id="go">Create a passkey</button>
+<pre id="out"></pre>
+<script type="module">
+  import { client } from "./node_modules/@passwordless-id/webauthn/dist/esm/index.js";
+  document.getElementById("go").onclick = async () => {
+    const { challenge } = await (await fetch("/challenge", { method: "POST" })).json();
+    const registration = await client.register({ user: "robin@example.com", challenge });
+    const answer = await fetch("/register", { method: "POST", body: JSON.stringify(registration) });
+    document.getElementById("out").textContent = await answer.text();
+  };
+</script>

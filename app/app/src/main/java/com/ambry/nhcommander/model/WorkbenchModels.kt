@@ -37,7 +37,8 @@ enum class ExportFormat(val label: String, val extension: String) {
 enum class WorkbenchTab(val title: String, val shortBadge: String) {
     READINESS("Status", "STAT"),
     CHECKS("Checks", "CHK"),
-    PIPELINE("Auto Report", "AUTO"),
+    HACKKIT("Hack Kit", "KIT"),
+    PIPELINE("Report", "AUTO"),
     REPORTS("Findings", "FIND"),
     AUDIT("History", "HIST"),
 }
@@ -274,6 +275,41 @@ data class AdapterStatus(
     val stateLabel: String,
 )
 
+data class HackKitTool(
+    val id: String,
+    val name: String,
+    val category: String,
+    val url: String,
+    val summary: String,
+    val task: String,
+    val shows: String,
+    val next: String,
+    val runsOnPhone: Boolean,
+    val storageMb: Int,
+    val fileNames: List<String>,
+) {
+    /** The original Hack Kit prompt, ready to paste into an AI assistant. */
+    val prompt: String
+        get() = "Help me use $name in my own project. $task\n\n" +
+            "Use the official project docs ($url) for version-specific details. Flag anything you cannot verify. " +
+            "Use fictional data and placeholders only. Do not run commands or change live systems."
+}
+
+data class HackKitFile(val name: String, val content: String)
+
+enum class HackKitPhase { WAITING, RUNNING, PASSED, FAILED, PREVIEW }
+
+data class HackKitRun(val phase: HackKitPhase, val lines: List<String> = emptyList())
+
+data class HackKitState(
+    val category: String = "",
+    val toolId: String = "",
+    val runs: Map<String, HackKitRun> = emptyMap(),
+    val passed: Set<String> = emptySet(),
+) {
+    val running: Boolean get() = runs.values.any { it.phase == HackKitPhase.RUNNING || it.phase == HackKitPhase.WAITING }
+}
+
 data class WorkbenchUiState(
     val activeTab: WorkbenchTab = WorkbenchTab.READINESS,
     val uiMode: UiMode = UiMode.BEGINNER,
@@ -312,6 +348,7 @@ data class WorkbenchUiState(
     val liveLog: List<String> = emptyList(),
     val auditEntries: List<AuditLogEntry> = emptyList(),
     val bannerMessage: String? = null,
+    val hackKit: HackKitState = HackKitState(),
     val showHelpSheet: Boolean = false,
     val showCustomTargetDialog: Boolean = false,
     val showScopeDialog: Boolean = false,
